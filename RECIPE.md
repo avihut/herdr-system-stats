@@ -1,0 +1,34 @@
+# System stats
+
+An item in the bottom bar with this computer's CPU, memory, storage, network speed and disk activity, and a card with their history, like iStat Menus.
+
+## What you see
+
+1. **The item**, 20px high in a 28px bar, 11.8px type. Each reading has a fixed width, so numbers that change don't move their neighbors.
+   - CPU, memory and storage: a 12px icon, then a number, an upright 6 by 14px meter, or a 32 by 14px graph.
+   - Network and disk activity: two 9px lines, up over down (arrows) and read over write (R, W), or both side by side, or a graph mirrored around its middle.
+2. **The card**, 340px wide, over the item with its right edge on the item's. For each reading, in the bar's order: an icon, a name and the current value in semibold, then its graph, then a 10.5px line in `muted`. Under CPU and memory the three programs that use the most. At the bottom what time the graphs cover, and Settings.
+3. **Settings**, in the card: a row for each reading with a box to show it, its looks and arrows to move it, then disk activity as throughput or operations, storage as free or used, and how often to read.
+
+## How it behaves
+
+- Resting on the item for 0.2 s opens the card, and leaving both for 0.3 s closes it. A click keeps it open until the next one or a click elsewhere.
+- A right-click on a reading in the bar steps through its looks.
+- A reading that can't be had is a dash. After a silence longer than about three readings the graphs break, and no speed is worked out across it.
+- When the bar is too narrow, readings leave from the right end of the order.
+- After three failed readings the item is a `!`.
+- On Windows the card says it reads macOS and Linux only.
+
+## Built from
+
+- `mods/system-stats/item.js` is the item, card and settings, a plain class any mod can hold. `lib.js` decides the words, rates and settings and imports nothing, so Node can test it. `probe.js` is the shell script. `draw.js` paints the graphs. `pointer.js` knows when the pointer has left. `main.js` makes the item a block of its own.
+- From `herdr`: `exec`, `checking`, `layout`, `nextCommand`, `run`, `settings`, `theme`, `window`. From `gpui-base`: `Popup`. From `gpui-kit`: `PathBuilder` and `window.paint_path`. `localStorage` for the settings.
+
+## Watch out
+
+- Counters only grow: a speed is the difference of two readings over the time between them. Skip a device that wasn't in the last one, or whose counter went back.
+- `iostat -n 0 -c 2 -w 1` gives the processor's share of the last second on macOS, so a macOS reading takes a second.
+- `ioreg` shows a disk's counters on its driver, which needs `-l` with `-r -c IOBlockStorageDevice`. Disk images are under devices whose interconnect is a "Virtual Interface".
+- `netstat -ibn` has an address column only for some interfaces, so take the byte counts from the end of the line.
+- Every redraw of a mod redraws the whole window, so it notifies once per reading and no more.
+- A mod can't import from another mod's folder, and an icon's path starts at Herdr's home: a bar that embeds it says where its copy is.

@@ -1,0 +1,67 @@
+// Draws every made-up state with stand-ins for Herdr's builders, so a mistake in the drawing code shows without Herdr. It also
+// follows the words that end up in the bar and the card.
+import assert from "node:assert/strict";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { pathToFileURL } from "node:url";
+
+// A builder takes any call, keeps its text children, and runs the functions that style it.
+const stub = "data:text/javascript," + encodeURIComponent(`
+function el() {
+  const words = [], self = new Proxy({ words }, { get: (o, key) => key === "words" ? words : key === "then" ? undefined : (...args) => {
+    if (key === "when") { if (args[0]) args[1](self); }
+    else if (key === "child" || key === "content") take(args[0]);
+    else if (key === "children") (args[0] ?? []).forEach(take);
+    return self;
+  } });
+  const take = (c) => { if (typeof c === "string") words.push(c); else if (c?.words) words.push(...c.words); else assertNever(c); };
+  const assertNever = (c) => { throw new Error("not a child: " + String(c)); };
+  return self;
+}
+export const div = el, svg = el, h_flex = el, v_flex = el, Popup = { new: (_id, trigger) => trigger };
+const path = new Proxy({}, { get: (o, key) => key === "build" ? () => ({}) : (...args) => { if (key === "add_polygon") for (const p of args[0]) for (const v of p) if (/NaN|undefined|Infinity/.test(v)) throw new Error("bad point " + v); return path; } });
+export const PathBuilder = { stroke: () => path, fill: () => path }, Background = { solid: () => ({ opacity: () => ({}) }) };
+export const theme = () => new Proxy({}, { get: (o, k) => String(k) }), settings = () => ({ dark: true, zoom: 1 });
+export const exec = () => new Promise(() => {}), window = () => ({ visible: true }), checking = () => true;`);
+registerHooks({ resolve: (name, context, next) => (["gpui-kit", "gpui-base", "herdr"].includes(name) ? { url: stub, shortCircuit: true } : next(name, context)) });
+globalThis.localStorage = { getItem: () => null, setItem: () => {} };
+const paint = new Proxy({}, { get: () => () => ({ absolute: () => ({ inset_0: () => ({ words: [] }) }) }) });
+globalThis.window = { paint_path: () => paint.x(), viewport_size: () => ({ width: 1400, height: 900 }), mouse_position: () => ({ x: 0, y: 0 }) };
+
+const temp = mkdtempSync(join(tmpdir(), "herdr-system-stats-test-"));
+after(() => rmSync(temp, { recursive: true, force: true }));
+writeFileSync(join(temp, "package.json"), '{ "type": "module" }');
+for (const f of ["states.js", "now.js"]) cpSync(join(import.meta.dirname, "../scripts", f), join(temp, f));
+for (const f of ["lib.js", "draw.js", "pointer.js", "probe.js"]) cpSync(join(import.meta.dirname, "../mods/system-stats", f), join(temp, f));
+const { now } = await import(pathToFileURL(join(temp, "now.js")));
+writeFileSync(join(temp, "item.js"), readFileSync(join(import.meta.dirname, "../mods/system-stats/item.js"), "utf8").replaceAll("Date.now()", `${now}`));
+const { SystemStats } = await import(pathToFileURL(join(temp, "item.js")));
+const { states } = await import(pathToFileURL(join(temp, "states.js")));
+const cx = { notify() {}, spawn() {}, timer: { every: () => ({ cancel() {} }) } };
+const drawn = (name) => {
+  const u = Object.assign(new SystemStats(cx), states[name]);
+  const card = u.open ? u.card(new Proxy({}, { get: (o, k) => String(k) })) : null;
+  return { bar: u.item().words.join("|"), card: card?.words.join("|") ?? "" };
+};
+
+test("every state draws, with no empty point in a graph", () => {
+  for (const name of Object.keys(states)) assert.doesNotThrow(() => drawn(name), name);
+});
+
+test("what can't be told is a dash, never zero", () => {
+  for (const name of ["unknown", "stale", "nothing"]) {
+    const { bar } = drawn(name);
+    assert.match(bar, /–/, name);
+    assert.doesNotMatch(bar, /(^|\|)0(%|B|K)?(\||$)/, name);
+  }
+});
+
+test("trouble is said, and a narrow bar leaves readings out", () => {
+  assert.match(drawn("failing").bar, /!/);
+  assert.match(drawn("cardOff").card, /isn't answering/);
+  assert.ok(drawn("narrow").bar.length < drawn("bar").bar.length);
+  assert.match(drawn("settings").card, /In the bar, left to right/);
+});
