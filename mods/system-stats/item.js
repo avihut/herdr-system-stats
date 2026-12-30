@@ -161,7 +161,7 @@ export class SystemStats {
     if (id === "network" || id === "disk") {
       const pair = this.pair(t, id), side = (l) => h_flex().gap(3).items_center().flex_none()
         .child(this.mark(t, l.mark, l.ink)).child(div().text_color(t.foreground).child(this.format(id, s ? l.get(s) : null, true)));
-      if (style === "stacked") return box.child(v_flex().flex_none().text_size(9).line_height(10).children(pair.map(side)));
+      if (style === "stacked") return box.child(v_flex().flex_none().text_size(9).line_height("10px").children(pair.map(side)));
       if (style === "number") return box.gap(7).font_medium().children(pair.map((l) => side(l).w(41)));
       return box.child(this.icon(id, 12, t.muted)).child(this.graph(t, id, 32, 14, BAR_POINTS, t.hover));
     }
