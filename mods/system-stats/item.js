@@ -251,7 +251,7 @@ export class SystemStats {
       .child(h_flex().gap(7).items_center().child(this.icon("power", 13, t.muted)).child("Power and sensors"));
     if (!fresh) return box.child(div().text_size(11).text_color(t.muted).child("Reading…"));
     const b = s.battery, join = (list) => list.filter(Boolean).join(" · ");
-    if (b) box.child(row("Battery", `${Math.round(b.percent)}%`, join([b.state, b.left && `${b.left} left`, s.health !== null && `health ${L.percent(s.health)}`, s.cycles !== null && `${s.cycles} cycles`])));
+    if (b) box.child(this.battery(t, s, join([b.state, b.left && `${b.left} left`, s.health !== null && `health ${L.percent(s.health)}`, s.cycles !== null && `${s.cycles} cycles`])));
     const degrees = (v) => `${Math.round(v)} °C`;
     if (s.cpuTemp !== null || s.gpuTemp !== null) box.child(row("Temperature", join([s.cpuTemp !== null && `CPU ${degrees(s.cpuTemp)}`, s.gpuTemp !== null && `GPU ${degrees(s.gpuTemp)}`])));
     if (s.fans.length) box.child(row(s.fans.length > 1 ? "Fans" : "Fan", `${s.fans.map((f) => Math.round(f.rpm)).join(" · ")} rpm`, s.fans.every((f) => f.max) ? `Up to ${s.fans.map((f) => Math.round(f.max)).join(" · ")} rpm` : null));
@@ -261,6 +261,17 @@ export class SystemStats {
     box.child(row("Power input", onBattery ? "On battery" : L.watts(s.input), !onBattery && s.adapter !== null ? `From a ${Math.round(s.adapter)} W adapter` : null));
     if (!s.macmon) box.child(div().w_full().text_size(10.5).text_color(t.muted).child("Temperatures and fans need macmon: brew install macmon"));
     return box;
+  }
+
+  // The charge as a bar with its percentage in it. The fill is faint enough for the number to read over it in both themes.
+  battery(t, s, more) {
+    const b = s.battery, n = L.batteryLevel(b, s.plugged);
+    return v_flex().gap(3).flex_none()
+      .child(h_flex().gap(8).items_center().child(div().flex_none().w(86).text_color(t.muted).child("Battery"))
+        .child(div().relative().flex_1().h(18).rounded(5).bg(t.input).overflow_hidden()
+          .child(div().absolute().left(0).top(0).bottom(0).w(`${Math.max(0, Math.min(100, b.percent))}%`).bg([t.ansi2, t.working, t.blocked][n]).opacity(0.55))
+          .child(h_flex().absolute().inset(0).items_center().justify_center().text_size(11).font_semibold().child(`${Math.round(b.percent)}%`))))
+      .when(Boolean(more), (el) => el.child(div().w_full().text_size(10.5).text_color(t.muted).child(more)));
   }
 
   footer(t) {

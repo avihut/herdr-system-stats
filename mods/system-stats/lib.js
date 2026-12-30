@@ -168,6 +168,9 @@ export const level = {
   disk: () => 0,
 };
 
+// A battery on its adapter is never short.
+export const batteryLevel = (b, plugged) => (!b || (plugged !== false && b.state !== "discharging") ? 0 : b.percent < 10 ? 2 : b.percent < 25 ? 1 : 0);
+
 export const usedPart = (m) => (m ? m.used / m.total : null);
 export const storedPart = (s) => (s ? 1 - s.free / s.size : null);
 

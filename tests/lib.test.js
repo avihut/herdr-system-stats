@@ -142,3 +142,9 @@ macmon {"sys_power":23.5,"dc_in_power":0,"temp":{"cpu_temp_avg":61.2,"gpu_temp_a
   assert.equal(L.parse("os mac\nmacmon {broken").sensors.load, null);
   assert.equal(L.watts(null), "–");
 });
+
+test("a battery is only short off its adapter", () => {
+  assert.equal(L.batteryLevel({ percent: 4, state: "discharging" }, false), 2);
+  assert.equal(L.batteryLevel({ percent: 20, state: "discharging" }, null), 1);
+  assert.equal(L.batteryLevel({ percent: 4, state: "charging" }, true), 0);
+});
