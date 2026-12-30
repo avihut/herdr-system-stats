@@ -24,7 +24,7 @@ export default class States extends View {
   render() {
     const t = theme();
     return h_flex().size_full().bg(t.chrome).items_start().flex_wrap().gap(14).p(14).children(this.all.map((u) => {
-      const open = u.open, card = open ? u.card(t) : null;
+      const open = u.open, card = !open ? null : u.graphOf ? u.past(t) : u.card(t);
       u.open = false;
       const item = u.item();
       u.open = open;

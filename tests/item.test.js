@@ -43,7 +43,7 @@ const { states } = await import(pathToFileURL(join(temp, "states.js")));
 const cx = { notify() {}, spawn() {}, timer: { every: () => ({ cancel() {} }) } };
 const drawn = (name) => {
   const u = Object.assign(new SystemStats(cx), states[name]());
-  const card = u.open ? u.card(new Proxy({}, { get: (o, k) => String(k) })) : null;
+  const card = !u.open ? null : u[u.graphOf ? "past" : "card"](new Proxy({}, { get: (o, k) => String(k) }));
   return { bar: u.item().words.join("|"), card: card?.words.join("|") ?? "" };
 };
 
@@ -80,4 +80,45 @@ test("the card's own readings don't hold up the others", async () => {
   u.tickCard({ spawn: (f) => f({ notify() {} }) });
   u.tickCard({ spawn: (f) => f({ notify() {} }) });
   assert.equal(ran, 1);
+});
+
+test("the popover off a graph says what was read over its range and under the pointer", () => {
+  assert.match(drawn("historyCpu").card, /^CPU\|\|10 min\|1 hour\|24 hours\|100%\|.*60 min ago\|now\|.*Average\|Peak\|Busy\|\d+%\|\d+%/);
+  assert.match(drawn("historyDisk").card, /ago\|.*Then\|Peak\|Read\|/);
+  assert.match(drawn("historyNone").card, /Used\|–\|–\|Nothing recorded yet\./);
+});
+
+test("resting on a graph opens its popover, and leaving closes it but not a pinned card", () => {
+  const ticks = [], timer = { every: (_ms, run) => { const own = { run, cancel() { own.run = null; } }; ticks.push(own); return own; } };
+  const live = { notify() {}, spawn() {}, timer }, u = new SystemStats(live), tick = (n) => { for (let i = 0; i < n; i++) ticks.at(-1).run?.(live); };
+  const box = { x: 0, y: 0, width: 20, height: 20 }, away = { x: 500, y: 500, width: 20, height: 20 };
+  u.over("item", { position: { x: 0, y: 0 }, bounds: box }, live);
+  u.row = { id: "cpu", box };
+  tick(3);
+  assert.equal(u.open, true);
+  assert.equal(u.graphOf, "cpu");
+  // Crossing elsewhere on the way keeps what is shown.
+  u.row = { id: "memory", box: away };
+  tick(3);
+  assert.equal(u.graphOf, "cpu");
+  u.boxes = { item: away };
+  tick(4);
+  assert.deepEqual([u.open, u.graphOf], [false, null]);
+  u.pin(true, live);
+  u.over("item", { position: { x: 0, y: 0 }, bounds: box }, live);
+  u.row = { id: "disk", box };
+  tick(3);
+  assert.equal(u.graphOf, "disk");
+  u.boxes = { item: away };
+  tick(4);
+  assert.deepEqual([u.open, u.graphOf], [true, null]);
+});
+
+test("a graph's shapes are built once for the same readings", () => {
+  const u = Object.assign(new SystemStats(cx), states.card()), built = [];
+  const shapes = () => u.shapes(u.history, "cpu/90", () => { built.push(1); return [[{ runs: [] }], 100]; });
+  assert.equal(shapes(), shapes());
+  u.history = [...u.history];
+  shapes();
+  assert.equal(built.length, 2);
 });

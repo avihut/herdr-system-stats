@@ -7,7 +7,7 @@ export const STYLES = { cpu: ["number", "bar", "graph"], memory: ["number", "bar
   network: ["stacked", "number", "graph"], disk: ["stacked", "number", "graph"], battery: ["bar", "number"] };
 export const EVERY = [1, 2, 5, 10];
 const DEFAULTS = { order: READINGS, hidden: ["battery"], style: { cpu: "graph", memory: "bar", storage: "number", network: "stacked", disk: "stacked", battery: "bar" },
-  unit: "bytes", storage: "free", every: 2, sensors: true };
+  unit: "bytes", storage: "free", every: 2, sensors: true, range: "1h" };
 const KEPT = 180; // samples in the history
 
 // Anything stored that no longer fits (an older version, a hand edit) falls back to the default, piece by piece.
@@ -20,7 +20,7 @@ export function settingsOf(text) {
   // A reading that is new to these settings stays as it comes: the battery starts out of the bar.
   const hidden = [...list(s.hidden), ...DEFAULTS.hidden.filter((id) => !list(s.order).includes(id) && !list(s.hidden).includes(id))];
   return { order, hidden, style, unit: s.unit === "ops" ? "ops" : "bytes", storage: s.storage === "used" ? "used" : "free",
-    every: EVERY.includes(s.every) ? s.every : DEFAULTS.every, sensors: s.sensors !== false };
+    every: EVERY.includes(s.every) ? s.every : DEFAULTS.every, sensors: s.sensors !== false, range: rangeOf(s.range).id };
 }
 
 export const shownOf = (s) => s.order.filter((id) => !s.hidden.includes(id));
@@ -224,4 +224,75 @@ export function placeOf(node, parent = null) {
     if (found) return found;
   }
   return null;
+}
+
+// The longer history, for the popover off a graph: each range is `count` buckets of `bucket` seconds. A bucket is
+// [its start, then for each of METRICS null or [readings, their sum, the highest]].
+export const RANGES = [{ id: "10m", name: "10 min", bucket: 5, count: 120 }, { id: "1h", name: "1 hour", bucket: 30, count: 120 },
+  { id: "24h", name: "24 hours", bucket: 600, count: 144 }];
+export const rangeOf = (id) => RANGES.find((r) => r.id === id) ?? RANGES.find((r) => r.id === DEFAULTS.range);
+export const METRICS = ["cpu", "memory", "rx", "tx", "read", "write", "reads", "writes"];
+
+const measured = (s) => [s.cpu?.busy, s.memory ? 100 * usedPart(s.memory) : null, s.net?.rx, s.net?.tx, s.io?.read, s.io?.write, s.io?.reads, s.io?.writes];
+const tenth = (v) => Math.round(10 * v) / 10;
+
+export function record(long, sample) {
+  const values = measured(sample);
+  return Object.fromEntries(RANGES.map(({ id, bucket, count }) => {
+    const width = 1000 * bucket, start = Math.floor(sample.at / width) * width;
+    // Buckets from before the window, or from after now (the clock was set back), go.
+    const list = (long[id] ?? []).filter((b) => b[0] > start - count * width && b[0] <= start);
+    const at = list.at(-1)?.[0] === start ? list.pop() : [start, ...METRICS.map(() => null)];
+    list.push([start, ...values.map((v, i) => {
+      const had = at[i + 1];
+      if (v === null || v === undefined) return had;
+      return had ? [had[0] + 1, tenth(had[1] + v), Math.max(had[2], tenth(v))] : [1, tenth(v), tenth(v)];
+    })]);
+    return [id, list];
+  }));
+}
+
+// What was stored, without whatever doesn't fit.
+export function longOf(text) {
+  let s = {};
+  try { s = JSON.parse(text ?? "{}") ?? {}; } catch { /* nothing kept */ }
+  const cell = (c) => c === null || (Array.isArray(c) && c.length === 3 && c.every(Number.isFinite) && c[0] > 0);
+  const bucket = (b) => Array.isArray(b) && b.length === METRICS.length + 1 && Number.isFinite(b[0]) && b.slice(1).every(cell);
+  return Object.fromEntries(RANGES.map(({ id }) => [id, Array.isArray(s[id]) ? s[id].filter(bucket) : []]));
+}
+
+// One metric over a range that ends now: the average and the peak of each bucket as runs for a graph, and both over the whole.
+export function seriesOf(long, range, metric, now, every) {
+  const width = 1000 * range.bucket, span = range.count * width, i = METRICS.indexOf(metric) + 1;
+  const average = [], peak = [];
+  let last = null, sum = 0, readings = 0, max = null;
+  for (const b of long[range.id] ?? []) {
+    if (b[0] + width <= now - span || b[0] > now) continue;
+    const cell = b[i];
+    if (!cell) { last = null; continue; }
+    if (last === null || b[0] - last > Math.max(width, 1000 * gapOf(every))) { average.push([]); peak.push([]); }
+    const x = Math.max(0, Math.min(1, 1 - (now - b[0] - width / 2) / span));
+    average.at(-1).push([x, cell[1] / cell[0]]);
+    peak.at(-1).push([x, cell[2]]);
+    last = b[0];
+    sum += cell[1];
+    readings += cell[0];
+    max = Math.max(max ?? 0, cell[2]);
+  }
+  return { average, peak, mean: readings ? sum / readings : null, max };
+}
+
+// What one metric was at a place across the graph, 0 to 1: the bucket there, or nothing where nothing was read.
+export function bucketAt(long, range, metric, x, now) {
+  const width = 1000 * range.bucket, time = now - (1 - x) * range.count * width;
+  const cell = (long[range.id] ?? []).find((b) => b[0] <= time && time < b[0] + width)?.[METRICS.indexOf(metric) + 1];
+  return cell ? { mean: cell[1] / cell[0], max: cell[2] } : null;
+}
+
+export function ago(seconds) {
+  const s = Math.round(seconds), m = Math.round(s / 60);
+  if (s < 5) return "now";
+  if (s < 90) return `${s} s ago`;
+  if (m < 90) return `${m} min ago`;
+  return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""} ago`;
 }

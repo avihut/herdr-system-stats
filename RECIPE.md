@@ -9,12 +9,15 @@ An item in the bottom bar with this computer's CPU, memory, storage, network spe
    - Battery, off to start with: a 44 by 15px battery outline with its nub, the percentage inside and, before it, a bolt while charging or a plug on external power. The fill is the foreground at 0.28; red at 20% and below off the charger, yellow in Low Power Mode. Or the mark and the number.
    - Network and disk activity: two 9px lines, up over down (arrows) and read over write (R, W), or both side by side, or a graph mirrored around its middle.
 2. **The card**, 340px wide, over the item with its right edge on the item's. For each reading, in the bar's order: an icon, a name and the current value in semibold, then its graph, then a 10.5px line in `muted`. Under CPU and memory the three programs that use the most. Then power and sensors, behind a rule: the battery as the same indicator 18px tall and as wide as the card, its state, time and power mode under it, then a row each for temperature, fans, power use and power input, the name in `muted` and the value at the right, with a 10.5px line under some. At the bottom what time the graphs cover, and Settings.
-3. **Settings**, in the card: a row for each reading with a box to show it, its looks and arrows to move it, then disk activity as throughput or operations, storage as free or used, how often to read, and whether the card has power and sensors.
+3. **The history popover**, 300px wide, at the card's left with its bottom level with the graph it is about, or above the card where the window is too narrow for both. The name and, under the pointer, how long ago; a switch for 10 minutes, 1 hour and 24 hours; the scale's top; a 270 by 96px graph on `hover`, its peaks shaded behind the average, mirrored for network and disk; the range's two ends; then a row for each line with its average and peak, or what was read at the pointer.
+4. **Settings**, in the card: a row for each reading with a box to show it, its looks and arrows to move it, then disk activity as throughput or operations, storage as free or used, how often to read, and whether the card has power and sensors.
 
 ## How it behaves
 
 - Resting on the item for 0.2 s opens the card, and leaving both for 0.3 s closes it. A click keeps it open until the next one or a click elsewhere.
 - A right-click on a reading in the bar steps through its looks.
+- Resting on a graph, in the card or in the bar, opens its history. Leaving everything closes it, and a pinned card stays. Crossing another graph on the way to the popover doesn't take it over.
+- The history is three rings of buckets (120 of 5 s, 120 of 30 s, 144 of 10 min), each with the count, sum and highest of every reading, stored every 30 s. A bucket nothing was read in is a gap.
 - A reading that can't be had is a dash. After a silence longer than about three readings the graphs break, and no speed is worked out across it.
 - When the bar is too narrow, readings leave from the right end of the order.
 - After three failed readings the item is a `!`.
@@ -24,7 +27,7 @@ An item in the bottom bar with this computer's CPU, memory, storage, network spe
 ## Built from
 
 - `mods/system-stats/item.js` is the item, card and settings, a plain class any mod can hold. `lib.js` decides the words, rates and settings and imports nothing, so Node can test it. `probe.js` is the shell script. `draw.js` paints the graphs. `pointer.js` knows when the pointer has left. `main.js` makes the item a block of its own.
-- From `herdr`: `exec`, `checking`, `layout`, `nextCommand`, `run`, `settings`, `theme`, `window`. From `gpui-base`: `Popup`. From `gpui-kit`: `PathBuilder` and `window.paint_path`. `localStorage` for the settings.
+- From `herdr`: `exec`, `checking`, `layout`, `nextCommand`, `run`, `settings`, `theme`, `window`. From `gpui-base`: `Popup`. From `gpui-kit`: `PathBuilder` and `window.paint_path`. `localStorage` for the settings and the longer history.
 
 ## Watch out
 
@@ -33,5 +36,6 @@ An item in the bottom bar with this computer's CPU, memory, storage, network spe
 - `iostat -n 0 -c 2 -w 1` gives the processor's share of the last second on macOS, so a macOS reading takes a second.
 - `ioreg` shows a disk's counters on its driver, which needs `-l` with `-r -c IOBlockStorageDevice`. Disk images are under devices whose interconnect is a "Virtual Interface".
 - `netstat -ibn` has an address column only for some interfaces, so take the byte counts from the end of the line.
-- Every redraw of a mod redraws the whole window, so it notifies once per reading and no more.
+- Every redraw of a mod redraws the whole window, so it notifies once per reading and no more. The other way round, the card is rebuilt whenever anything in the window changes: build the graphs' paths once per reading and keep them, or they are nearly all a frame costs.
+- Herdr's checker cuts a frame off after about 100 ms of clock time, so on a busy computer a sound frame can fail; `scripts/check.js` tries those again.
 - A mod can't import from another mod's folder, and an icon's path starts at Herdr's home: a bar that embeds it says where its copy is.

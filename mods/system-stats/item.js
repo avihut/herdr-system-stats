@@ -1,17 +1,18 @@
 // This computer's CPU, memory, storage, network and disk activity as an item for a bar. Its card has the history of each as a
 // graph, the programs that use the most, and the settings: what the bar shows, in which order, how, and how often it reads.
+// Resting on a graph opens a popover beside the card with a longer history of it.
 //
 // A bar of your own can hold it: `this.stats = new SystemStats(cx, "mods/<your mod>/system-stats")` in init, and
 // `this.stats.item()` in render.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Popup } from "gpui-base";
 import { checking, exec, settings, theme, window } from "herdr";
-import { Graph, Meter } from "./draw.js";
+import { Graph, Meter, shapesOf } from "./draw.js";
 import * as L from "./lib.js";
 import { pointerGone, pointerMoved, within } from "./pointer.js";
 import { script } from "./probe.js";
 
-const KEY = "system-stats.settings", WIDTH = 340, STORAGE_EVERY = 30000, PROCESSES_EVERY = 5000, SENSORS_EVERY = 5000, SENSORS_OLD = 20000, BAR_POINTS = 30, CARD_POINTS = 90;
+const KEY = "system-stats.settings", LONG_KEY = "system-stats.history", SAVE_EVERY = 30000, HISTORY_WIDTH = 300, HISTORY_HEIGHT = 270, WIDTH = 340, STORAGE_EVERY = 30000, PROCESSES_EVERY = 5000, SENSORS_EVERY = 5000, SENSORS_OLD = 20000, BAR_POINTS = 30, CARD_POINTS = 90;
 // The lowest the top of a graph of rates goes, so that a quiet machine draws a low line and not noise.
 const FLOOR = { bytes: 100 * 1024, ops: 100 };
 const STYLE_NAMES = { number: "Number", bar: "Bar", graph: "Graph", stacked: "Stacked" };
@@ -30,6 +31,13 @@ export class SystemStats {
     this.editing = false; // the card shows the settings
     this.room = null; // how wide the bar lets the item be
     this.boxes = {};
+    this.long = L.longOf(localStorage.getItem(LONG_KEY));
+    this.savedAt = 0;
+    this.drawn = new WeakMap(); // the shapes of the graphs, by the readings they were built from
+    this.graphOf = null; // the reading whose longer history shows
+    this.at = null; // where the pointer is across that graph, 0 to 1
+    this.row = null; // the graph the pointer was last on
+    this.lift = 0; // how far above the card's bottom that graph ends
     this.startedAt = 0;
     this.cardFailedAt = 0;
     cx.timer.every(250, (cx) => this.tick(cx));
@@ -90,8 +98,11 @@ export class SystemStats {
     if (want.includes("storage") && reading.storage) { k.storage = reading.storage; k.storedAt = at; }
     reading.storage = k.storage;
     k.cores = reading.cores ?? k.cores;
-    this.history = L.keep(this.history, L.sampleOf(this.last, reading, at, this.set.every));
+    const sample = L.sampleOf(this.last, reading, at, this.set.every);
+    this.history = L.keep(this.history, sample);
+    this.long = L.record(this.long, sample);
     this.last = { at, reading };
+    if (at - this.savedAt >= SAVE_EVERY) { localStorage.setItem(LONG_KEY, JSON.stringify(this.long)); this.savedAt = at; }
   }
 
   change(set, cx) {
@@ -107,8 +118,17 @@ export class SystemStats {
     this.watch = null;
     this.pinned = this.open = on;
     this.editing = false;
-    this.boxes.card = null;
+    this.boxes.card = this.row = null;
     if (on) this.kept.listedAt = 0;
+    this.show(null, cx);
+  }
+
+  // The longer history of a reading beside the card, or none.
+  show(id, cx) {
+    this.graphOf = id;
+    this.at = this.boxes.history = null;
+    const card = this.boxes.card, row = id && this.row?.box;
+    this.lift = card && row ? Math.max(0, (card.y + card.height - row.y - row.height) / this.zoom()) : 0;
     cx.notify();
   }
 
@@ -118,18 +138,29 @@ export class SystemStats {
     cx.notify();
   }
 
-  // The pointer is on the item or on the card. Resting there opens the card, and leaving both for a moment closes it: time
-  // enough to cross the gap between them. A pinned card stays.
+  // The pointer is on the item, the card or the history beside it. Resting on the item opens the card, resting on a graph
+  // opens its history, and leaving them all for a moment closes them: time enough to cross the gaps. A graph crossed on the way
+  // to the history doesn't take it over. A pinned card stays, without a history.
   over(part, e, cx) {
     pointerMoved(e.position);
     this.boxes[part] = e.bounds;
-    if (this.watch || this.pinned) return;
-    let on = 0, away = 0;
+    if (this.watch) return;
+    let on = 0, away = 0, rest = 0, aim = null;
     this.watch = cx.timer.every(100, (cx) => {
-      if (!pointerGone([this.boxes.item, this.open && this.boxes.card])) {
+      const { item, card, history } = this.boxes;
+      if (!pointerGone([item, this.open && card, this.graphOf && history])) {
         away = 0;
         if (++on >= 2 && !this.open) { this.open = true; this.kept.listedAt = 0; cx.notify(); }
-      } else if (++away >= (this.open ? 3 : 1)) this.pin(false, cx);
+        const id = this.open && !this.editing && this.row && !pointerGone([this.row.box]) ? this.row.id : null;
+        rest = id !== null && id === aim ? rest + 1 : 0;
+        aim = id;
+        if (rest >= 1 && id !== this.graphOf) this.show(id, cx);
+      } else if (++away >= (this.open ? 3 : 1)) {
+        if (!this.pinned) return this.pin(false, cx);
+        this.watch.cancel();
+        this.watch = null;
+        if (this.graphOf) this.show(null, cx);
+      }
     });
   }
 
@@ -165,12 +196,26 @@ export class SystemStats {
 
   // A graph of one reading's history, `points` readings wide.
   graph(t, id, width, height, points, ground) {
-    const span = points * this.set.every, now = Date.now(), runs = (get) => L.runs(this.history, get, now, span, this.set.every);
-    const options = { zoom: this.zoom(), width, height, ground, rule: t.border };
-    if (id === "cpu") return Graph([{ runs: runs((s) => s.cpu?.busy), ink: this.ink(t, id, this.current()) }], { ...options, max: 100 });
-    if (id === "memory") return Graph([{ runs: runs((s) => (s.memory ? 100 * L.usedPart(s.memory) : null)), ink: this.ink(t, id, this.current()) }], { ...options, max: 100 });
-    const lines = this.pair(t, id).map((l) => ({ runs: runs(l.get), ink: l.ink }));
-    return Graph(lines, { ...options, max: L.scaleOf(this.floor(id), ...lines.map((l) => l.runs)) });
+    const percent = id === "cpu" || id === "memory", lines = percent ? null : this.pair(t, id);
+    const shapes = this.shapes(this.history, `${id}/${points}`, () => {
+      const span = points * this.set.every, now = Date.now(), runs = (get) => L.runs(this.history, get, now, span, this.set.every);
+      if (id === "cpu") return [[{ runs: runs((s) => s.cpu?.busy) }], 100];
+      if (id === "memory") return [[{ runs: runs((s) => (s.memory ? 100 * L.usedPart(s.memory) : null)) }], 100];
+      const both = lines.map((l) => ({ runs: runs(l.get) }));
+      return [both, L.scaleOf(this.floor(id), ...both.map((l) => l.runs))];
+    });
+    return Graph(shapes, percent ? [this.ink(t, id, this.current())] : lines.map((l) => l.ink), { width, height, ground, rule: t.border });
+  }
+
+  // The shapes of a graph of `of`, built once: the window is redrawn far more often than a reading comes in. While none does,
+  // they are built again each second, so the gap grows.
+  shapes(of, name, build) {
+    const key = [name, this.zoom(), this.set.unit, this.set.every, this.current() ? "" : Math.floor(Date.now() / 1000)].join("/");
+    let kept = this.drawn.get(of);
+    if (!kept) this.drawn.set(of, (kept = new Map()));
+    // One set of shapes for each graph, so a long silence doesn't pile them up.
+    if (kept.get(name)?.key !== key) kept.set(name, { key, shapes: shapesOf(...build(), this.zoom()) });
+    return kept.get(name).shapes;
   }
 
   mark(t, mark, ink) {
@@ -203,7 +248,7 @@ export class SystemStats {
         .child(this.mark(t, l.mark, l.ink)).child(div().text_color(t.foreground).child(this.format(id, s ? l.get(s) : null, true)));
       if (style === "stacked") return box.child(v_flex().flex_none().text_size(9).line_height("10px").children(pair.map(side)));
       if (style === "number") return box.gap(7).font_medium().children(pair.map((l) => side(l).w(41)));
-      return box.child(this.icon(id, 12, t.muted)).child(this.graph(t, id, 32, 14, BAR_POINTS, t.hover));
+      return this.rests(box, id).child(this.icon(id, 12, t.muted)).child(this.graph(t, id, 32, 14, BAR_POINTS, t.hover));
     }
     if (id === "battery") {
       const b = s?.battery ?? null;
@@ -213,10 +258,13 @@ export class SystemStats {
     box.child(this.icon(id, 12, s && L.level[id](s) ? ink : t.muted));
     const part = !s ? null : id === "cpu" ? (s.cpu ? s.cpu.busy / 100 : null) : id === "memory" ? L.usedPart(s.memory) : L.storedPart(s.storage);
     if (style === "bar") return box.child(Meter(part, ink, t.input));
-    if (style === "graph") return box.child(this.graph(t, id, 32, 14, BAR_POINTS, t.hover));
+    if (style === "graph") return this.rests(box, id).child(this.graph(t, id, 32, 14, BAR_POINTS, t.hover));
     if (id === "storage") return box.child(value(s?.storage ? L.gigabytes(this.set.storage === "used" ? s.storage.size - s.storage.free : s.storage.free) : "–"));
     return box.child(value(L.percent(part === null ? null : 100 * part)));
   }
+
+  // Resting on this opens the reading's longer history.
+  rests(el, id) { return el.on_mouse_move((e) => { this.row = { id, box: e.bounds }; }); }
 
   // The item: as wide as its readings, and narrower, with the last ones left out, where the bar hasn't that much.
   item() {
@@ -231,15 +279,24 @@ export class SystemStats {
         : ids.length ? ids.map((id) => this.cell(t, id)) : [this.icon("disk", 12, t.muted)]);
     return h_flex().id("system-stats-room").w(full).min_w(0).flex_shrink(1).h(20).justify_end().overflow_hidden()
       .on_size_change((size, cx) => { const room = size.width / this.zoom(); if (room !== this.room) { this.room = room; cx.notify(); } })
-      .child(Popup.new("system-stats-popup", item).anchor("bottom_right").when(this.open, (el) => el.content(this.card(t))));
+      .child(Popup.new("system-stats-popup", item).anchor("bottom_right").when(this.open, (el) => el.content(this.cards(t))));
   }
 
-  card(t) {
-    const height = globalThis.window.viewport_size?.().height, max = height ? height / this.zoom() - 50 : 900;
+  // The card, with a graph's history at its left, level with the graph. A window too narrow for both has it above.
+  cards(t) {
+    if (!this.graphOf || this.editing) return this.card(t);
+    const size = globalThis.window.viewport_size?.(), zoom = this.zoom();
+    if (size && size.width / zoom < WIDTH + HISTORY_WIDTH + 30) return v_flex().items_end().child(this.past(t)).child(this.card(t, HISTORY_HEIGHT + 7));
+    const lift = size ? Math.max(0, Math.min(this.lift, size.height / zoom - 50 - HISTORY_HEIGHT)) : this.lift;
+    return h_flex().items_end().child(this.past(t).mr(6).mb(7 + lift)).child(this.card(t));
+  }
+
+  card(t, taken = 0) {
+    const height = globalThis.window.viewport_size?.().height, max = height ? height / this.zoom() - 50 - taken : 900;
     const card = v_flex().id("system-stats-card").w(WIDTH).max_h(max).overflow_y_scroll().flex_none().mb(7).px(14).py(12).gap(12).rounded(8).border(1)
       .border_color(t.border).bg(t.popover).shadow_lg().text_size(12).text_color(t.foreground)
       .on_mouse_move((e, cx) => this.over("card", e, cx))
-      .on_mouse_down_out((e, cx) => { if (!within(this.boxes.item, e.position)) this.pin(false, cx); });
+      .on_mouse_down_out((e, cx) => { if (![this.boxes.item, this.graphOf && this.boxes.history].some((b) => within(b, e.position))) this.pin(false, cx); });
     if (this.editing) return card.children(this.form(t));
     if (this.other) return card.child(div().text_color(t.muted).child("Reads macOS and Linux only."));
     if (!this.history.length) return card.child(div().text_color(t.muted).child(this.failed ? "This computer isn't answering." : "Reading…")).child(this.footer(t));
@@ -251,11 +308,12 @@ export class SystemStats {
   }
 
   section(t, id) {
-    const s = this.current(), head = (value) => h_flex().gap(7).items_center()
-      .child(this.icon(id, 13, t.muted)).child(div().flex_1().min_w(0).child(L.NAMES[id])).child(value);
+    const s = this.current(), on = this.graphOf === id, head = (value) => h_flex().gap(7).items_center()
+      .child(this.icon(id, 13, on ? t.accent : t.muted)).child(div().flex_1().min_w(0).when(on, (el) => el.text_color(t.accent)).child(L.NAMES[id])).child(value);
     const small = (words) => div().w_full().text_size(10.5).text_color(t.muted).child(words);
     const big = (words, ink = t.foreground) => div().flex_none().font_semibold().text_color(ink).child(words);
     const box = v_flex().id(`system-stats-${id}`).gap(5).flex_none(), inner = WIDTH - 30;
+    if (id !== "storage") this.rests(box, id);
     const programs = (list, value) => v_flex().gap(1).text_size(11).children(list.map((p) => h_flex().gap(8)
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(p.name)).child(div().flex_none().child(value(p)))));
     if (id === "cpu") {
@@ -284,6 +342,42 @@ export class SystemStats {
     return box.child(head(now)).child(this.graph(t, id, inner, 44, CARD_POINTS, t.hover))
       .child(small(`Peak ${pair.map((l) => `${this.format(id, peak(l))} ${l.name.toLowerCase()}`).join(" · ")}`))
       .when(id === "disk" && Boolean(other), (el) => el.child(small(other)));
+  }
+
+  // A graph's longer history: its average, with the peaks shaded behind, over the last minutes, hour or day. Pointing at it
+  // tells what was read then.
+  past(t) {
+    const id = this.graphOf, range = L.rangeOf(this.set.range), now = Date.now(), span = range.count * range.bucket;
+    const percent = id === "cpu" || id === "memory", inner = HISTORY_WIDTH - 30;
+    const lines = (percent ? [{ name: id === "cpu" ? "Busy" : "Used", metric: id, ink: this.ink(t, id, this.current()) }]
+      : this.pair(t, id).map((l, i) => ({ ...l, metric: (id === "network" ? ["tx", "rx"] : this.set.unit === "ops" ? ["reads", "writes"] : ["read", "write"])[i] })))
+      .map((l) => ({ ...l, ...L.seriesOf(this.long, range, l.metric, now, this.set.every) }));
+    const max = percent ? 100 : L.scaleOf(this.floor(id), ...lines.map((l) => l.peak));
+    const value = (v) => (v === null || v === undefined ? "–" : percent ? L.percent(v) : this.format(id, v));
+    const at = this.at === null ? null : lines.map((l) => L.bucketAt(this.long, range, l.metric, this.at, now));
+    const when = at ? L.ago((1 - this.at) * span) : "", small = () => div().text_size(10.5).text_color(t.muted);
+    const column = (words) => div().flex_none().w(74).text_right().child(words);
+    const row = (first, a, b) => h_flex().gap(6).items_center().child(h_flex().flex_1().min_w(0).gap(5).items_center().children(first)).child(column(a)).child(column(b));
+    const shapes = this.shapes(this.long, `${range.id}/${id}`, () => [lines.map((l) => ({ runs: l.average, peaks: l.peak })), max]);
+    const graph = Graph(shapes, lines.map((l) => l.ink), { width: inner, height: 96, ground: t.hover, rule: t.border });
+    if (at) graph.child(div().absolute().top(0).bottom(0).left(`${100 * this.at}%`).w(1).bg(t.foreground));
+    const point = (x, cx) => { if (x !== this.at) { this.at = x; cx.notify(); } };
+    return v_flex().id("system-stats-history").w(HISTORY_WIDTH).flex_none().px(14).py(12).gap(8).rounded(8).border(1).border_color(t.border).bg(t.popover).shadow_lg()
+      .text_size(12).text_color(t.foreground).on_mouse_move((e, cx) => this.over("history", e, cx))
+      .child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).font_semibold().child(L.NAMES[id])).child(small().text_color(at ? t.foreground : t.muted).child(when)))
+      .child(h_flex().child(this.choice(t, "range", L.RANGES.map((r) => [r.id, r.name]), range.id, (v, cx) => this.change({ ...this.set, range: v }, cx))))
+      .child(v_flex().gap(2)
+        .child(small().text_size(10).child(value(max)))
+        .child(div().id("system-stats-history-plot").w(inner)
+          .on_mouse_move((e, cx) => point(Math.max(0, Math.min(1, Math.round(inner * (e.position.x - e.bounds.x) / e.bounds.width) / inner)), cx))
+          .on_hover((over, cx) => { if (!over) point(null, cx); })
+          .child(graph))
+        .child(h_flex().text_size(10).text_color(t.muted).child(div().flex_1().child(L.ago(span))).child(div().flex_none().child("now"))))
+      .child(v_flex().gap(3).text_size(11)
+        .child(row([], at ? "Then" : "Average", "Peak").text_size(10).text_color(t.dim))
+        .children(lines.map((l, i) => row([div().size(6).rounded(3).flex_none().bg(l.ink), div().text_color(t.muted).child(l.name)],
+          value(at ? at[i]?.mean : l.mean), value(at ? at[i]?.max : l.max)))))
+      .child(small().text_size(10).child(lines.some((l) => l.average.length) ? "Gaps are times nothing was read." : "Nothing recorded yet."));
   }
 
   // Power, temperatures and fans: for the card only. A row for what this computer has, a dash for what couldn't be read.
@@ -318,7 +412,7 @@ export class SystemStats {
   footer(t) {
     const span = CARD_POINTS * this.set.every;
     return h_flex().flex_none().items_center().text_size(10.5).text_color(t.muted)
-      .child(div().flex_1().child(`Graphs: last ${span < 120 ? `${span} s` : `${Math.round(span / 60)} min`}`))
+      .child(div().flex_1().child(`Last ${span < 120 ? `${span} s` : `${Math.round(span / 60)} min`}. Point at a graph for more.`))
       .child(h_flex().id("system-stats-edit").gap(5).px(7).py(2).rounded(4).items_center().cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
         .on_click((_e, cx) => this.edit(cx)).child(this.icon("settings", 12, t.muted)).child("Settings"));
   }

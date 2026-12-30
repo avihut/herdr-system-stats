@@ -157,3 +157,24 @@ test("the battery indicator tells the Mac's states apart", () => {
   assert.equal(L.powerOf(null).kind, "none");
   assert.equal(L.parse("os mac\nmode 2\nac 1\nbattery 100 charged -").battery.mode, "high");
 });
+
+test("the longer history keeps an average and a peak for each stretch, and only as far back as its range", () => {
+  const sample = (at, busy) => ({ at, cpu: busy === null ? null : { busy }, memory: null, net: null, io: null });
+  let long = L.longOf(null);
+  for (const [at, busy] of [[1000, 10], [3000, 30], [6000, 50], [8000, null], [60000, 70]]) long = L.record(long, sample(at, busy));
+  assert.deepEqual(long["10m"].map((b) => [b[0], b[1]]), [[0, [2, 40, 30]], [5000, [1, 50, 50]], [60000, [1, 70, 70]]]);
+  assert.deepEqual(long["1h"].map((b) => [b[0], b[1]]), [[0, [3, 90, 50]], [60000, [1, 70, 70]]]);
+  const range = L.rangeOf("10m"), s = L.seriesOf(long, range, "cpu", 60000, 2);
+  assert.deepEqual([s.average.map((run) => run.map(([, v]) => v)), s.peak.map((run) => run.map(([, v]) => v)), s.mean, s.max], [[[20, 50], [70]], [[30, 50], [70]], 40, 70]);
+  assert.deepEqual(L.bucketAt(long, range, "cpu", 1 - 58000 / 600000, 60000), { mean: 20, max: 30 });
+  assert.equal(L.bucketAt(long, range, "cpu", 0.95, 60000), null);
+  assert.equal(L.bucketAt(long, range, "rx", 1 - 58000 / 600000, 60000), null);
+  // Ten minutes later the first stretches are out of the short range, and a clock set back drops what is now ahead of it.
+  assert.deepEqual(L.record(long, sample(603000, 1))["10m"].map((b) => b[0]), [5000, 60000, 600000]);
+  assert.deepEqual(L.record(long, sample(2000, 1))["10m"].map((b) => b[0]), [0]);
+  assert.deepEqual(L.longOf(JSON.stringify(long)), long);
+  assert.deepEqual(L.longOf('{"10m":[[1,2]],"1h":"no"}'), L.longOf("not json"));
+  assert.deepEqual([0, 45, 180, 3600, 5 * 3600 + 1200].map(L.ago), ["now", "45 s ago", "3 min ago", "60 min ago", "5 h 20 min ago"]);
+  assert.equal(L.settingsOf('{"range":"24h"}').range, "24h");
+  assert.equal(L.settingsOf('{"range":"1y"}').range, "1h");
+});
