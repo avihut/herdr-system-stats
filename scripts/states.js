@@ -22,7 +22,7 @@ function build({ sensors = LAPTOP, set = {}, samples = 90, gap = null, peak = 1,
     const at = now - late - (samples - 1 - i) * s.every * 1000;
     history.push({
       at,
-      cpu: missing.includes("cpu") ? null : { busy: Math.min(100, 100 * wave(i, 1) * peak), user: 60 * wave(i, 1) * peak, system: 30 * wave(i, 1) * peak },
+      cpu: missing.includes("cpu") ? null : { busy: Math.min(100, 100 * wave(i, 1) * peak), user: Math.min(70, 60 * wave(i, 1) * peak), system: Math.min(30, 30 * wave(i, 1) * peak) },
       memory: missing.includes("memory") ? null : { used: (18 + 4 * wave(i, 3)) * gi * (pressure > 1 ? 1.45 : 1), total: 32 * gi, pressure },
       storage: missing.includes("storage") ? null : { free, size: 2000 * GB },
       battery: missing.includes("battery") ? null : sensors.battery && { ...sensors.battery, plugged: sensors.plugged },
@@ -73,5 +73,8 @@ export const states = {
   cardDesktop: made({ open: true, shown: true, sensors: { ...LAPTOP, macmon: false, battery: null, cycles: null, health: null, cpuTemp: null, gpuTemp: null, fans: [], load: null, input: null, adapter: null, parts: null, plugged: null } }),
   cardBattery: made({ open: true, shown: true, sensors: { ...LAPTOP, battery: { percent: 4, state: "discharging", left: "0:09" }, cpuTemp: 99, fans: [{ rpm: 5350, max: 5350 }], input: null, adapter: null, plugged: false, load: 88 } }),
   cardOff: made({ open: true, shown: true, failed: 3, late: 60000 }),
+  // For preview.png: the card and the settings with the battery switched on.
+  previewCard: made({ open: true, shown: true, set: { order: ["cpu", "memory", "storage", "network", "disk", "battery"], hidden: ["storage"] } }),
+  previewSettings: made({ open: true, shown: true, editing: true, set: { order: ["cpu", "memory", "storage", "network", "disk", "battery"], hidden: ["storage"] } }),
   settings: made({ open: true, shown: true, editing: true, set: { order: ["network", "disk", "cpu", "memory", "storage"], hidden: ["storage"] } }),
 };
