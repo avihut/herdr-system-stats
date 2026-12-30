@@ -267,7 +267,7 @@ export class SystemStats {
         .child(this.mark(t, l.mark, l.ink)).child(div().text_color(t.foreground).child(this.format(id, s ? l.get(s) : null, true)));
       if (style === "stacked") return box.child(v_flex().flex_none().text_size(9).line_height("10px").children(pair.map(side)));
       if (style === "number") return box.gap(7).font_medium().children(pair.map((l) => side(l).w(41)));
-      return this.rests(box, id).child(this.icon(id, 12, t.muted)).child(this.graph(t, id, 32, 14, BAR_POINTS, t.hover));
+      return box.child(this.icon(id, 12, t.muted)).child(this.graph(t, id, 32, 14, BAR_POINTS, t.hover));
     }
     if (id === "battery") {
       const b = s?.battery ?? null;
@@ -277,13 +277,10 @@ export class SystemStats {
     box.child(this.icon(id, 12, s && L.level[id](s) ? ink : t.muted));
     const part = !s ? null : id === "cpu" ? (s.cpu ? s.cpu.busy / 100 : null) : id === "memory" ? L.usedPart(s.memory) : L.storedPart(s.storage);
     if (style === "bar") return box.child(Meter(part, ink, t.input));
-    if (style === "graph") return this.rests(box, id).child(this.graph(t, id, 32, 14, BAR_POINTS, t.hover));
+    if (style === "graph") return box.child(this.graph(t, id, 32, 14, BAR_POINTS, t.hover));
     if (id === "storage") return box.child(value(s?.storage ? L.gigabytes(this.set.storage === "used" ? s.storage.size - s.storage.free : s.storage.free) : "–"));
     return box.child(value(L.percent(part === null ? null : 100 * part)));
   }
-
-  // Resting on this opens the reading's longer history.
-  rests(el, id) { return el.on_mouse_move((e) => { this.row = { id, box: e.bounds }; }); }
 
   // The item: as wide as its readings, and narrower, with the last ones left out, where the bar hasn't that much.
   item() {
@@ -332,7 +329,8 @@ export class SystemStats {
     const small = (words) => div().w_full().text_size(10.5).text_color(t.muted).child(words);
     const big = (words, ink = t.foreground) => div().flex_none().font_semibold().text_color(ink).child(words);
     const box = v_flex().id(`system-stats-${id}`).gap(5).flex_none(), inner = WIDTH - 30;
-    if (id !== "storage") this.rests(box, id);
+    // Resting on a section with a graph opens its longer history. The graphs in the bar don't.
+    if (id !== "storage") box.on_mouse_move((e) => { this.row = { id, box: e.bounds }; });
     const programs = (list, value) => v_flex().gap(1).text_size(11).children(list.map((p) => h_flex().gap(8)
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(p.name)).child(div().flex_none().child(value(p)))));
     if (id === "cpu") {

@@ -16,7 +16,7 @@ An item in the bottom bar with this computer's CPU, memory, storage, network spe
 
 - Resting on the item for 0.2 s opens the card, and leaving both for 0.3 s closes it. A click keeps it open until the next one or a click elsewhere.
 - A right-click on a reading in the bar steps through its looks.
-- Resting on a graph, in the card or in the bar, opens its history. Leaving everything closes it, and a pinned card stays. Crossing another graph on the way to the popover doesn't take it over.
+- Resting on a graph in the card opens its history. A graph in the bar only opens the card, like the rest of the item. Leaving everything closes it, and a pinned card stays. Crossing another graph on the way to the popover doesn't take it over.
 - The history is three rings of buckets (120 of 5 s, 120 of 30 s, 144 of 10 min), each with the count, sum and highest of every reading, stored every 30 s. A bucket nothing was read in is a gap.
 - A reading that can't be had is a dash. After a silence longer than about three readings the graphs break, and no speed is worked out across it.
 - When the bar is too narrow, readings leave from the right end of the order.

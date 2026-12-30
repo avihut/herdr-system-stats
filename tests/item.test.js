@@ -13,6 +13,7 @@ const stub = "data:text/javascript," + encodeURIComponent(`
 function el() {
   const words = [], self = new Proxy({ words }, { get: (o, key) => key === "words" ? words : key === "then" ? undefined : (...args) => {
     if (key === "when") { if (args[0]) args[1](self); }
+    else if (key === "on_mouse_move") (globalThis.moves ??= []).push(args[0]);
     else if (key === "child" || key === "content") take(args[0]);
     else if (key === "children") (args[0] ?? []).forEach(take);
     return self;
@@ -129,4 +130,13 @@ test("a render builds no paths: Herdr would cut it off", () => {
     if (u.open) u[u.graphOf ? "past" : "card"](t);
     assert.equal(globalThis.paths, 0, name);
   }
+});
+
+test("a graph in the bar opens no history of its own, one in the card does", () => {
+  const u = Object.assign(new SystemStats(cx), states.graphs()), t = new Proxy({}, { get: (o, k) => String(k) });
+  u.over = () => {};
+  const rest = (draw) => { globalThis.moves = []; draw(); for (const move of globalThis.moves) move({ position: { x: 0, y: 0 }, bounds: {} }, cx); return u.row?.id ?? null; };
+  u.prepare();
+  assert.equal(rest(() => u.item()), null);
+  assert.equal(rest(() => u.section(t, "cpu")), "cpu");
 });
