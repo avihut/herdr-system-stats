@@ -73,8 +73,5 @@ export const states = {
   cardDesktop: made({ open: true, shown: true, sensors: { ...LAPTOP, macmon: false, battery: null, cycles: null, health: null, cpuTemp: null, gpuTemp: null, fans: [], load: null, input: null, adapter: null, parts: null, plugged: null } }),
   cardBattery: made({ open: true, shown: true, sensors: { ...LAPTOP, battery: { percent: 4, state: "discharging", left: "0:09" }, cpuTemp: 99, fans: [{ rpm: 5350, max: 5350 }], input: null, adapter: null, plugged: false, load: 88 } }),
   cardOff: made({ open: true, shown: true, failed: 3, late: 60000 }),
-  // For preview.png: the card and the settings with the battery switched on.
-  previewCard: made({ open: true, shown: true, set: { order: ["cpu", "memory", "storage", "network", "disk", "battery"], hidden: ["storage"] } }),
-  previewSettings: made({ open: true, shown: true, editing: true, set: { order: ["cpu", "memory", "storage", "network", "disk", "battery"], hidden: ["storage"] } }),
   settings: made({ open: true, shown: true, editing: true, set: { order: ["network", "disk", "cpu", "memory", "storage"], hidden: ["storage"] } }),
 };
