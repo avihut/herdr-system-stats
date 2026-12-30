@@ -1,6 +1,6 @@
 # System stats for Herdr
 
-![The item in the bar with its card](preview.png)
+![The item in the bar with its card and the history of the network beside it](preview.png)
 
 This computer's CPU, memory, storage, network speed and disk activity in [Herdr](https://herdr.dev)'s bottom bar, updated every couple of seconds.
 
