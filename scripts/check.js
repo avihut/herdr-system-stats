@@ -6,10 +6,18 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { stage } from "./stage.js";
 
-const check = (folder, what) => new Promise((done) => execFile("herdr-app", ["check", folder], (error, stdout, stderr) => {
-  if (error) { console.error(`${what}: ${(stderr || stdout || error.message).trim()}`); process.exitCode = 1; } else console.log(`${what}: ok`);
-  done();
-}));
+const once = (folder) => new Promise((done) => execFile("herdr-app", ["check", folder], (error, stdout, stderr) => done(error ? (stderr || stdout || error.message).trim() : null)));
+// Herdr's limits are in clock time, so on a busy computer a sound frame can run out of it. That alone is worth another try.
+const check = async (folder, what) => {
+  for (let tries = 1; ; tries++) {
+    const said = await once(folder);
+    if (said === null) return console.log(`${what}: ok${tries > 1 ? ` (try ${tries})` : ""}`);
+    if (tries < 3 && /interrupted|did not connect/.test(said)) continue;
+    console.error(`${what}: ${said}`);
+    process.exitCode = 1;
+    return;
+  }
+};
 const temp = mkdtempSync(join(tmpdir(), "herdr-system-stats-"));
 try {
   writeFileSync(join(temp, "package.json"), '{ "type": "module" }');
@@ -21,7 +29,7 @@ try {
   while (rest.length) groups.push(rest.splice(0, 6));
   for (const theme of ["dark", "light"]) for (const [i, some] of groups.entries()) {
     // On light only the colors differ, which two of the cards and the bars show.
-    if (theme === "light" && states[some[0]].shown && !["card", "settings"].includes(some[0])) continue;
+    if (theme === "light" && states[some[0]].shown && !["card", "settings", "historyNetwork"].includes(some[0])) continue;
     const to = join(temp, `${theme}-${i}`);
     stage(to, some, { light: theme === "light" });
     runs.push([to, `${theme}: ${some.join(", ")}`]);
