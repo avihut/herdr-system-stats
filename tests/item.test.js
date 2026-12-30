@@ -22,8 +22,9 @@ function el() {
   return self;
 }
 export const div = el, svg = el, h_flex = el, v_flex = el, Popup = { new: (_id, trigger) => trigger };
+const made = () => { globalThis.paths = (globalThis.paths ?? 0) + 1; return path; };
 const path = new Proxy({}, { get: (o, key) => key === "build" ? () => ({}) : (...args) => { if (key === "add_polygon") for (const p of args[0]) for (const v of p) if (/NaN|undefined|Infinity/.test(v)) throw new Error("bad point " + v); return path; } });
-export const PathBuilder = { stroke: () => path, fill: () => path }, Background = { solid: () => ({ opacity: () => ({}) }) };
+export const PathBuilder = { stroke: made, fill: made }, Background = { solid: () => ({ opacity: () => ({}) }) };
 export const theme = () => new Proxy({}, { get: (o, k) => String(k) }), settings = () => ({ dark: true, zoom: 1 });
 export const exec = () => new Promise(() => {}), window = () => ({ visible: true }), checking = () => true;`);
 registerHooks({ resolve: (name, context, next) => (["gpui-kit", "gpui-base", "herdr"].includes(name) ? { url: stub, shortCircuit: true } : next(name, context)) });
@@ -40,9 +41,10 @@ const { now } = await import(pathToFileURL(join(temp, "now.js")));
 writeFileSync(join(temp, "item.js"), readFileSync(join(import.meta.dirname, "../mods/system-stats/item.js"), "utf8").replaceAll("Date.now()", `${now}`));
 const { SystemStats } = await import(pathToFileURL(join(temp, "item.js")));
 const { states } = await import(pathToFileURL(join(temp, "states.js")));
-const cx = { notify() {}, spawn() {}, timer: { every: () => ({ cancel() {} }) } };
+const cx = { notify() {}, spawn() {}, timer: { every: () => ({ cancel() {} }), after() {} } };
 const drawn = (name) => {
   const u = Object.assign(new SystemStats(cx), states[name]());
+  u.prepare();
   const card = !u.open ? null : u[u.graphOf ? "past" : "card"](new Proxy({}, { get: (o, k) => String(k) }));
   return { bar: u.item().words.join("|"), card: card?.words.join("|") ?? "" };
 };
@@ -90,6 +92,7 @@ test("the popover off a graph says what was read over its range and under the po
 
 test("resting on a graph opens its popover, and leaving closes it but not a pinned card", () => {
   const ticks = [], timer = { every: (_ms, run) => { const own = { run, cancel() { own.run = null; } }; ticks.push(own); return own; } };
+  timer.after = (_ms, run) => run(live);
   const live = { notify() {}, spawn() {}, timer }, u = new SystemStats(live), tick = (n) => { for (let i = 0; i < n; i++) ticks.at(-1).run?.(live); };
   const box = { x: 0, y: 0, width: 20, height: 20 }, away = { x: 500, y: 500, width: 20, height: 20 };
   u.over("item", { position: { x: 0, y: 0 }, bounds: box }, live);
@@ -114,11 +117,16 @@ test("resting on a graph opens its popover, and leaving closes it but not a pinn
   assert.deepEqual([u.open, u.graphOf], [true, null]);
 });
 
-test("a graph's shapes are built once for the same readings", () => {
-  const u = Object.assign(new SystemStats(cx), states.card()), built = [];
-  const shapes = () => u.shapes(u.history, "cpu/90", () => { built.push(1); return [[{ runs: [] }], 100]; });
-  assert.equal(shapes(), shapes());
-  u.history = [...u.history];
-  shapes();
-  assert.equal(built.length, 2);
+test("a render builds no paths: Herdr would cut it off", () => {
+  const t = new Proxy({}, { get: (o, k) => String(k) });
+  for (const name of ["card", "graphs", "historyNetwork"]) {
+    const u = Object.assign(new SystemStats(cx), states[name]());
+    globalThis.paths = 0;
+    u.prepare();
+    assert.ok(globalThis.paths > 0, name);
+    globalThis.paths = 0;
+    u.item();
+    if (u.open) u[u.graphOf ? "past" : "card"](t);
+    assert.equal(globalThis.paths, 0, name);
+  }
 });

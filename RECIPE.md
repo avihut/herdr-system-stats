@@ -36,6 +36,6 @@ An item in the bottom bar with this computer's CPU, memory, storage, network spe
 - `iostat -n 0 -c 2 -w 1` gives the processor's share of the last second on macOS, so a macOS reading takes a second.
 - `ioreg` shows a disk's counters on its driver, which needs `-l` with `-r -c IOBlockStorageDevice`. Disk images are under devices whose interconnect is a "Virtual Interface".
 - `netstat -ibn` has an address column only for some interfaces, so take the byte counts from the end of the line.
-- Every redraw of a mod redraws the whole window, so it notifies once per reading and no more. The other way round, the card is rebuilt whenever anything in the window changes: build the graphs' paths once per reading and keep them, or they are nearly all a frame costs.
-- Herdr's checker cuts a frame off after about 100 ms of clock time, so on a busy computer a sound frame can fail; `scripts/check.js` tries those again.
+- Every redraw of a mod redraws the whole window, so it notifies once per reading and no more.
+- **Herdr cuts a render off after about 50 ms of clock time**, in the running app too, and shows "This view could not be rendered" in place of the whole view: for a bar of your own, the whole bar. Timers and async steps may take far longer. Path building is slow (a few hundred points take about 10 ms), so build a graph's paths from a timer when its readings change and only place them in `render`. On a busy computer a sound frame can still run out of time in the checker, and `scripts/check.js` tries those again.
 - A mod can't import from another mod's folder, and an icon's path starts at Herdr's home: a bar that embeds it says where its copy is.

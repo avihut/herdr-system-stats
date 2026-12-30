@@ -5,8 +5,8 @@ import { Background, div, PathBuilder } from "gpui-kit";
 const layer = (path, ink) => window.paint_path(path, ink).absolute().inset_0();
 
 // The shapes of a graph. `lines` is one { runs }, or two to be mirrored: the first grows up from the middle, the second down.
-// A line's `peaks` are runs shaded faintly behind it. Building them is nearly all a graph costs, and in percentages they fit
-// any size, so a caller keeps them until its readings change.
+// A line's `peaks` are runs shaded faintly behind it. Building them is nearly all a graph costs, too much for a render, so a
+// caller builds them when its readings change. In percentages they fit any size.
 export function shapesOf(lines, max, zoom) {
   const mirrored = lines.length > 1, base = mirrored ? 50 : 100, tall = mirrored ? 50 : 100, shapes = [];
   lines.forEach(({ runs, peaks = [] }, line) => {
@@ -26,8 +26,8 @@ export function shapesOf(lines, max, zoom) {
   return { middle: mirrored ? PathBuilder.stroke(zoom).move_to("0%", "50%").line_to("100%", "50%").build() : null, shapes };
 }
 
-// `inks` has a color for each line.
-export function Graph({ middle, shapes }, inks, { width, height, ground, rule }) {
+// `inks` has a color for each line. Before the shapes are there, the graph is its ground.
+export function Graph({ middle, shapes } = { middle: null, shapes: [] }, inks, { width, height, ground, rule }) {
   const box = div().relative().w(width).h(height).flex_none().rounded(3).overflow_hidden().when(Boolean(ground), (el) => el.bg(ground));
   if (middle && rule) box.child(layer(middle, rule));
   for (const { line, opacity, path } of shapes) box.child(layer(path, opacity < 1 ? Background.solid(inks[line]).opacity(opacity) : inks[line]));

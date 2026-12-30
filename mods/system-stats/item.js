@@ -33,7 +33,7 @@ export class SystemStats {
     this.boxes = {};
     this.long = L.longOf(localStorage.getItem(LONG_KEY));
     this.savedAt = 0;
-    this.drawn = new WeakMap(); // the shapes of the graphs, by the readings they were built from
+    this.drawn = new Map(); // the shapes of the graphs on screen, built ahead of the render
     this.graphOf = null; // the reading whose longer history shows
     this.at = null; // where the pointer is across that graph, 0 to 1
     this.row = null; // the graph the pointer was last on
@@ -52,6 +52,7 @@ export class SystemStats {
     this.startedAt = Date.now();
     cx.spawn(async (cx) => {
       try { await this.read(); } finally { this.busy = false; }
+      this.prepare();
       cx.notify();
     });
   }
@@ -108,7 +109,7 @@ export class SystemStats {
   change(set, cx) {
     this.set = set;
     localStorage.setItem(KEY, JSON.stringify(set));
-    cx.notify();
+    this.refresh(cx);
   }
 
   flipDisk(cx) { this.change({ ...this.set, unit: this.set.unit === "ops" ? "bytes" : "ops" }, cx); }
@@ -129,7 +130,7 @@ export class SystemStats {
     this.at = this.boxes.history = null;
     const card = this.boxes.card, row = id && this.row?.box;
     this.lift = card && row ? Math.max(0, (card.y + card.height - row.y - row.height) / this.zoom()) : 0;
-    cx.notify();
+    this.refresh(cx);
   }
 
   edit(cx) {
@@ -150,7 +151,7 @@ export class SystemStats {
       const { item, card, history } = this.boxes;
       if (!pointerGone([item, this.open && card, this.graphOf && history])) {
         away = 0;
-        if (++on >= 2 && !this.open) { this.open = true; this.kept.listedAt = 0; cx.notify(); }
+        if (++on >= 2 && !this.open) { this.open = true; this.kept.listedAt = 0; this.refresh(cx); }
         const id = this.open && !this.editing && this.row && !pointerGone([this.row.box]) ? this.row.id : null;
         rest = id !== null && id === aim ? rest + 1 : 0;
         aim = id;
@@ -181,41 +182,59 @@ export class SystemStats {
 
   // The two lines of a network or disk reading: what each is called, its value now and in the history, and its color.
   pair(t, id) {
-    if (id === "network") return [
-      { mark: "up", name: "Upload", get: (s) => s.net?.tx, ink: t.ansi1 },
-      { mark: "down", name: "Download", get: (s) => s.net?.rx, ink: t.ansi2 }];
-    const ops = this.set.unit === "ops";
-    return [
-      { mark: "R", name: "Read", get: (s) => (ops ? s.io?.reads : s.io?.read), ink: t.ansi6 },
-      { mark: "W", name: "Write", get: (s) => (ops ? s.io?.writes : s.io?.write), ink: t.ansi5 }];
+    const [a, b] = this.fields(id);
+    return id === "network" ? [{ mark: "up", name: "Upload", get: a, ink: t.ansi1 }, { mark: "down", name: "Download", get: b, ink: t.ansi2 }]
+      : [{ mark: "R", name: "Read", get: a, ink: t.ansi6 }, { mark: "W", name: "Write", get: b, ink: t.ansi5 }];
   }
 
   format(id, v, short) { return id === "disk" && this.set.unit === "ops" ? L.ops(v, short) : L.rate(v, short); }
 
   floor(id) { return id === "disk" && this.set.unit === "ops" ? FLOOR.ops : FLOOR.bytes; }
 
-  // A graph of one reading's history, `points` readings wide.
-  graph(t, id, width, height, points, ground) {
-    const percent = id === "cpu" || id === "memory", lines = percent ? null : this.pair(t, id);
-    const shapes = this.shapes(this.history, `${id}/${points}`, () => {
-      const span = points * this.set.every, now = Date.now(), runs = (get) => L.runs(this.history, get, now, span, this.set.every);
-      if (id === "cpu") return [[{ runs: runs((s) => s.cpu?.busy) }], 100];
-      if (id === "memory") return [[{ runs: runs((s) => (s.memory ? 100 * L.usedPart(s.memory) : null)) }], 100];
-      const both = lines.map((l) => ({ runs: runs(l.get) }));
-      return [both, L.scaleOf(this.floor(id), ...both.map((l) => l.runs))];
-    });
-    return Graph(shapes, percent ? [this.ink(t, id, this.current())] : lines.map((l) => l.ink), { width, height, ground, rule: t.border });
+  // Herdr gives a render only a few hundredths of a second, in the bar and the card together, and throws the whole view away
+  // when it takes longer. So the graphs' shapes are built here, from a timer, and a render only puts them in place.
+  prepare() {
+    const drawn = new Map(), now = Date.now(), zoom = this.zoom(), every = this.set.every;
+    const build = (id, points) => {
+      const span = points * every, runs = (get) => L.runs(this.history, get, now, span, every);
+      if (id === "cpu") return shapesOf([{ runs: runs((s) => s.cpu?.busy) }], 100, zoom);
+      if (id === "memory") return shapesOf([{ runs: runs((s) => (s.memory ? 100 * L.usedPart(s.memory) : null)) }], 100, zoom);
+      const lines = this.fields(id).map((get) => ({ runs: runs(get) }));
+      return shapesOf(lines, L.scaleOf(this.floor(id), ...lines.map((l) => l.runs)), zoom);
+    };
+    for (const id of L.shownOf(this.set)) if (this.set.style[id] === "graph") drawn.set(`${id}/${BAR_POINTS}`, build(id, BAR_POINTS));
+    if (this.open && !this.editing) for (const id of ["cpu", "memory", "network", "disk"]) drawn.set(`${id}/${CARD_POINTS}`, build(id, CARD_POINTS));
+    if (this.graphOf) {
+      const { lines, max } = this.series(this.graphOf);
+      drawn.set("past", shapesOf(lines.map((l) => ({ runs: l.average, peaks: l.peak })), max, zoom));
+    }
+    this.drawn = drawn;
   }
 
-  // The shapes of a graph of `of`, built once: the window is redrawn far more often than a reading comes in. While none does,
-  // they are built again each second, so the gap grows.
-  shapes(of, name, build) {
-    const key = [name, this.zoom(), this.set.unit, this.set.every, this.current() ? "" : Math.floor(Date.now() / 1000)].join("/");
-    let kept = this.drawn.get(of);
-    if (!kept) this.drawn.set(of, (kept = new Map()));
-    // One set of shapes for each graph, so a long silence doesn't pile them up.
-    if (kept.get(name)?.key !== key) kept.set(name, { key, shapes: shapesOf(...build(), this.zoom()) });
-    return kept.get(name).shapes;
+  // After a change to what is on screen. The shapes follow at once, from a timer, which Herdr doesn't cut short.
+  refresh(cx) {
+    cx.notify();
+    cx.timer.after(0, (cx) => { this.prepare(); cx.notify(); });
+  }
+
+  // The values of a network or disk reading's two lines, up or read first.
+  fields(id) {
+    const ops = this.set.unit === "ops";
+    return id === "network" ? [(s) => s.net?.tx, (s) => s.net?.rx] : [(s) => (ops ? s.io?.reads : s.io?.read), (s) => (ops ? s.io?.writes : s.io?.write)];
+  }
+
+  // What a graph's longer history holds over the chosen range: each line's runs, average and peak, and the top of the graph.
+  series(id) {
+    const range = L.rangeOf(this.set.range), now = Date.now(), percent = id === "cpu" || id === "memory";
+    const metrics = percent ? [id] : id === "network" ? ["tx", "rx"] : this.set.unit === "ops" ? ["reads", "writes"] : ["read", "write"];
+    const lines = metrics.map((metric) => ({ metric, ...L.seriesOf(this.long, range, metric, now, this.set.every) }));
+    return { range, lines, max: percent ? 100 : L.scaleOf(this.floor(id), ...lines.map((l) => l.peak)) };
+  }
+
+  // A graph of one reading's history, `points` readings wide.
+  graph(t, id, width, height, points, ground) {
+    const percent = id === "cpu" || id === "memory";
+    return Graph(this.drawn.get(`${id}/${points}`), percent ? [this.ink(t, id, this.current())] : this.pair(t, id).map((l) => l.ink), { width, height, ground, rule: t.border });
   }
 
   mark(t, mark, ink) {
@@ -347,19 +366,16 @@ export class SystemStats {
   // A graph's longer history: its average, with the peaks shaded behind, over the last minutes, hour or day. Pointing at it
   // tells what was read then.
   past(t) {
-    const id = this.graphOf, range = L.rangeOf(this.set.range), now = Date.now(), span = range.count * range.bucket;
+    const id = this.graphOf, { range, lines: read, max } = this.series(id), now = Date.now(), span = range.count * range.bucket;
     const percent = id === "cpu" || id === "memory", inner = HISTORY_WIDTH - 30;
-    const lines = (percent ? [{ name: id === "cpu" ? "Busy" : "Used", metric: id, ink: this.ink(t, id, this.current()) }]
-      : this.pair(t, id).map((l, i) => ({ ...l, metric: (id === "network" ? ["tx", "rx"] : this.set.unit === "ops" ? ["reads", "writes"] : ["read", "write"])[i] })))
-      .map((l) => ({ ...l, ...L.seriesOf(this.long, range, l.metric, now, this.set.every) }));
-    const max = percent ? 100 : L.scaleOf(this.floor(id), ...lines.map((l) => l.peak));
+    const names = percent ? [{ name: id === "cpu" ? "Busy" : "Used", ink: this.ink(t, id, this.current()) }] : this.pair(t, id);
+    const lines = read.map((l, i) => ({ ...l, name: names[i].name, ink: names[i].ink }));
     const value = (v) => (v === null || v === undefined ? "–" : percent ? L.percent(v) : this.format(id, v));
     const at = this.at === null ? null : lines.map((l) => L.bucketAt(this.long, range, l.metric, this.at, now));
     const when = at ? L.ago((1 - this.at) * span) : "", small = () => div().text_size(10.5).text_color(t.muted);
     const column = (words) => div().flex_none().w(74).text_right().child(words);
     const row = (first, a, b) => h_flex().gap(6).items_center().child(h_flex().flex_1().min_w(0).gap(5).items_center().children(first)).child(column(a)).child(column(b));
-    const shapes = this.shapes(this.long, `${range.id}/${id}`, () => [lines.map((l) => ({ runs: l.average, peaks: l.peak })), max]);
-    const graph = Graph(shapes, lines.map((l) => l.ink), { width: inner, height: 96, ground: t.hover, rule: t.border });
+    const graph = Graph(this.drawn.get("past"), lines.map((l) => l.ink), { width: inner, height: 96, ground: t.hover, rule: t.border });
     if (at) graph.child(div().absolute().top(0).bottom(0).left(`${100 * this.at}%`).w(1).bg(t.foreground));
     const point = (x, cx) => { if (x !== this.at) { this.at = x; cx.notify(); } };
     return v_flex().id("system-stats-history").w(HISTORY_WIDTH).flex_none().px(14).py(12).gap(8).rounded(8).border(1).border_color(t.border).bg(t.popover).shadow_lg()
@@ -456,7 +472,7 @@ export class SystemStats {
       h_flex().flex_none().items_center().text_size(10.5).text_color(t.muted)
         .child(div().flex_1().child("A narrow window leaves out the last ones."))
         .child(div().id("system-stats-done").px(9).py(2).rounded(4).cursor_pointer().bg(t.hover).text_color(t.foreground).hover((s) => s.bg(t.input))
-          .on_click((_e, cx) => { this.editing = false; this.kept.listedAt = 0; cx.notify(); }).child("Done")),
+          .on_click((_e, cx) => { this.editing = false; this.kept.listedAt = 0; this.refresh(cx); }).child("Done")),
     ];
   }
 }
