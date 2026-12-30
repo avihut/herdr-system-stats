@@ -51,6 +51,7 @@ export class SystemStats {
     const want = ["cpu", "memory", "network"];
     if (now - k.storedAt >= STORAGE_EVERY) want.push("storage");
     if (this.open || L.shownOf(this.set).includes("disk")) want.push("disk");
+    if (L.shownOf(this.set).includes("battery")) want.push("battery");
     if (this.open && !this.editing && now - k.listedAt >= PROCESSES_EVERY) want.push("processes");
     if (this.open && !this.editing && this.set.sensors && now - k.sensedAt >= SENSORS_EVERY) want.push("sensors");
     let reading;
@@ -122,7 +123,7 @@ export class SystemStats {
 
   ink(t, id, s) {
     const n = s ? L.level[id](s) : 0;
-    return n > 1 ? t.blocked : n ? t.working : { cpu: t.ansi4, memory: t.ansi5, storage: t.ansi6, network: t.ansi2, disk: t.ansi6 }[id];
+    return n > 1 ? t.blocked : n ? t.working : { cpu: t.ansi4, memory: t.ansi5, storage: t.ansi6, network: t.ansi2, disk: t.ansi6, battery: t.ansi2 }[id];
   }
 
   // The two lines of a network or disk reading: what each is called, its value now and in the history, and its color.
@@ -154,6 +155,21 @@ export class SystemStats {
     return mark === "up" || mark === "down" ? this.icon(mark, 8, ink) : div().flex_none().w(10).text_color(ink).child(mark);
   }
 
+  // The battery as the Mac draws it, with the percentage inside: a bolt while charging, a plug on external power, red when
+  // it's short and yellow in Low Power Mode. The fill is faint enough for the number to read over it in both themes.
+  charge(t, battery, width, height, text) {
+    const p = L.powerOf(battery), part = battery ? Math.max(0, Math.min(100, battery.percent)) : 0;
+    const fill = { low: t.blocked, saver: t.working, plain: t.foreground }[p.tone];
+    const body = div().relative().h(height).rounded(4).border(1).border_color(t.dim).overflow_hidden()
+      .child(div().absolute().left(0).top(0).bottom(0).w(`${part}%`).bg(fill).opacity(p.tone === "plain" ? 0.28 : 0.6))
+      .child(h_flex().absolute().inset(0).items_center().justify_center().gap(1)
+        .when(Boolean(p.mark), (el) => el.child(this.icon(p.mark, text, t.foreground)))
+        .child(div().flex_none().text_size(text).font_semibold().text_color(t.foreground).child(battery ? `${Math.round(battery.percent)}%` : "–")));
+    return h_flex().items_center().gap(1).when(Boolean(width), (el) => el.flex_none()).when(!width, (el) => el.flex_1())
+      .child(width ? body.w(width).flex_none() : body.flex_1())
+      .child(div().flex_none().w(2).h(height / 2.5).rounded(1).bg(t.dim));
+  }
+
   // One reading in the bar, at its fixed width.
   cell(t, id) {
     const style = this.set.style[id], s = this.current(), ink = this.ink(t, id, s);
@@ -166,6 +182,11 @@ export class SystemStats {
       if (style === "stacked") return box.child(v_flex().flex_none().text_size(9).line_height("10px").children(pair.map(side)));
       if (style === "number") return box.gap(7).font_medium().children(pair.map((l) => side(l).w(41)));
       return box.child(this.icon(id, 12, t.muted)).child(this.graph(t, id, 32, 14, BAR_POINTS, t.hover));
+    }
+    if (id === "battery") {
+      const b = s?.battery ?? null;
+      if (style === "bar") return box.child(this.charge(t, b, 44, 15, 9.5));
+      return box.child(this.icon(L.powerOf(b).mark ?? "battery", 12, b && L.level.battery(s) ? ink : t.muted)).child(div().flex_none().font_medium().text_color(t.foreground).child(L.percent(b?.percent ?? null)));
     }
     box.child(this.icon(id, 12, s && L.level[id](s) ? ink : t.muted));
     const part = !s ? null : id === "cpu" ? (s.cpu ? s.cpu.busy / 100 : null) : id === "memory" ? L.usedPart(s.memory) : L.storedPart(s.storage);
@@ -201,8 +222,10 @@ export class SystemStats {
     if (this.other) return card.child(div().text_color(t.muted).child("Reads macOS and Linux only."));
     if (!this.history.length) return card.child(div().text_color(t.muted).child(this.failed ? "This computer isn't answering." : "Reading…")).child(this.footer(t));
     return card.when(this.failed >= 3, (el) => el.child(div().text_size(11).text_color(t.blocked).child("This computer isn't answering. The graphs stop where it did.")))
-      .children(this.set.order.map((id) => this.section(t, id)))
-      .when(this.set.sensors, (el) => el.child(this.sensors(t))).child(this.footer(t));
+      .children(this.set.order.filter((id) => id !== "battery").map((id) => this.section(t, id)))
+      .when(this.set.sensors, (el) => el.child(this.sensors(t)))
+      .when(!this.set.sensors && shown.includes("battery"), (el) => el.child(this.batteryRow(t, { battery: this.current()?.battery ?? null }, L.powerWords(this.current()?.battery ?? null).join(" · "))))
+      .child(this.footer(t));
   }
 
   section(t, id) {
@@ -251,26 +274,22 @@ export class SystemStats {
       .child(h_flex().gap(7).items_center().child(this.icon("power", 13, t.muted)).child("Power and sensors"));
     if (!fresh) return box.child(div().text_size(11).text_color(t.muted).child("Reading…"));
     const b = s.battery, join = (list) => list.filter(Boolean).join(" · ");
-    if (b) box.child(this.battery(t, s, join([b.state, b.left && `${b.left} left`, s.health !== null && `health ${L.percent(s.health)}`, s.cycles !== null && `${s.cycles} cycles`])));
+    if (b) box.child(this.batteryRow(t, s, join([...L.powerWords(b), s.health !== null && `health ${L.percent(s.health)}`, s.cycles !== null && `${s.cycles} cycles`])));
     const degrees = (v) => `${Math.round(v)} °C`;
     if (s.cpuTemp !== null || s.gpuTemp !== null) box.child(row("Temperature", join([s.cpuTemp !== null && `CPU ${degrees(s.cpuTemp)}`, s.gpuTemp !== null && `GPU ${degrees(s.gpuTemp)}`])));
     if (s.fans.length) box.child(row(s.fans.length > 1 ? "Fans" : "Fan", `${s.fans.map((f) => Math.round(f.rpm)).join(" · ")} rpm`, s.fans.every((f) => f.max) ? `Up to ${s.fans.map((f) => Math.round(f.max)).join(" · ")} rpm` : null));
     const parts = s.parts && join([["CPU", s.parts.cpu], ["GPU", s.parts.gpu], ["memory", s.parts.ram]].map(([n, w]) => Number.isFinite(w) && `${n} ${L.watts(w)}`));
     box.child(row("Power use", L.watts(s.load), parts));
-    const onBattery = b && (s.plugged === false || b.state === "discharging");
+    const onBattery = b && (s.plugged === false || (s.plugged === null && b.state === "discharging"));
     box.child(row("Power input", onBattery ? "On battery" : L.watts(s.input), !onBattery && s.adapter !== null ? `From a ${Math.round(s.adapter)} W adapter` : null));
     if (!s.macmon) box.child(div().w_full().text_size(10.5).text_color(t.muted).child("Temperatures and fans need macmon: brew install macmon"));
     return box;
   }
 
-  // The charge as a bar with its percentage in it. The fill is faint enough for the number to read over it in both themes.
-  battery(t, s, more) {
-    const b = s.battery, n = L.batteryLevel(b, s.plugged);
+  batteryRow(t, s, more) {
     return v_flex().gap(3).flex_none()
       .child(h_flex().gap(8).items_center().child(div().flex_none().w(86).text_color(t.muted).child("Battery"))
-        .child(div().relative().flex_1().h(18).rounded(5).bg(t.input).overflow_hidden()
-          .child(div().absolute().left(0).top(0).bottom(0).w(`${Math.max(0, Math.min(100, b.percent))}%`).bg([t.ansi2, t.working, t.blocked][n]).opacity(0.55))
-          .child(h_flex().absolute().inset(0).items_center().justify_center().text_size(11).font_semibold().child(`${Math.round(b.percent)}%`))))
+        .child(this.charge(t, s.battery, null, 18, 11)))
       .when(Boolean(more), (el) => el.child(div().w_full().text_size(10.5).text_color(t.muted).child(more)));
   }
 

@@ -22,6 +22,7 @@ function made({ sensors = LAPTOP, set = {}, samples = 90, gap = null, peak = 1, 
       cpu: missing.includes("cpu") ? null : { busy: Math.min(100, 100 * wave(i, 1) * peak), user: 60 * wave(i, 1) * peak, system: 30 * wave(i, 1) * peak },
       memory: missing.includes("memory") ? null : { used: (18 + 4 * wave(i, 3)) * gi * (pressure > 1 ? 1.45 : 1), total: 32 * gi, pressure },
       storage: missing.includes("storage") ? null : { free, size: 2000 * GB },
+      battery: missing.includes("battery") ? null : sensors.battery && { ...sensors.battery, plugged: sensors.plugged },
       net: missing.includes("network") ? null : { rx: 6e6 * wave(i, 2) ** 3 * peak, tx: 8e5 * wave(i, 5) ** 2 * peak },
       io: missing.includes("disk") ? null : { read: 9e7 * wave(i, 4) ** 4 * peak, write: 4e7 * wave(i, 6) ** 3 * peak, reads: 1800 * wave(i, 4) ** 4 * peak, writes: 900 * wave(i, 6) ** 3 * peak },
     });
@@ -47,8 +48,16 @@ export const states = {
   meters: made({ set: { style: { cpu: "bar", memory: "bar", storage: "bar", network: "stacked", disk: "stacked" }, unit: "ops" } }),
   worst: made({ set: { style: { cpu: "number", memory: "number", storage: "number", network: "number", disk: "number" } }, peak: 160, pressure: 4, free: 5 * GB }),
   narrow: made({ room: 190 }),
+  // The battery switched on in the bar, full and nearly empty, as a bar and as a number.
+  battery: made({ set: { order: ["cpu", "memory", "storage", "network", "disk", "battery"], hidden: [] } }),
+  batteryLow: made({ set: { order: ["cpu", "battery"], hidden: ["memory", "storage", "network", "disk"] }, sensors: { ...LAPTOP, battery: { percent: 4, state: "discharging", left: "0:09" }, plugged: false } }),
+  // Every other thing the indicator can say: charging, on external power and not charging, charged, Low Power Mode, and
+  // draining though plugged in.
+  ...Object.fromEntries(Object.entries({ batteryCharging: ["charging", 62, true], batteryHeld: ["AC attached", 80, true], batteryFull: ["charged", 100, true], batterySaver: ["discharging", 55, false, "low"], batteryDraining: ["discharging", 17, true] })
+    .map(([name, [state, percent, plugged, mode]]) => [name, made({ set: { order: ["battery"], hidden: ["cpu", "memory", "storage", "network", "disk"] }, sensors: { ...LAPTOP, battery: { percent, state, left: state === "charging" ? "0:41" : null, mode: mode ?? null }, plugged } })])),
+  batteryNumber: made({ set: { order: ["battery"], hidden: ["cpu", "memory", "storage", "network", "disk"], style: { battery: "number" } } }),
   nothing: made({ samples: 0 }),
-  unknown: made({ missing: ["cpu", "memory", "network", "disk", "storage"] }),
+  unknown: made({ missing: ["cpu", "memory", "network", "disk", "storage", "battery"], set: { order: ["cpu", "memory", "storage", "network", "disk", "battery"], hidden: [] } }),
   stale: made({ late: 60000 }),
   hidden: made({ set: { hidden: [...READINGS] } }),
   failing: made({ failed: 3, late: 60000 }),

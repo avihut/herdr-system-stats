@@ -89,8 +89,8 @@ test("rates and operations are written short, a dash when unknown", () => {
 
 test("stored settings that don't fit fall back one by one", () => {
   const s = L.settingsOf(JSON.stringify({ order: ["disk", "nonsense", "disk", "cpu"], hidden: ["memory", "x"], style: { cpu: "bar", storage: "graph" }, unit: "ops", every: 3 }));
-  assert.deepEqual(s.order, ["disk", "cpu", "memory", "storage", "network"]);
-  assert.deepEqual(s.hidden, ["memory"]);
+  assert.deepEqual(s.order, ["disk", "cpu", "memory", "storage", "network", "battery"]);
+  assert.deepEqual(s.hidden, ["memory", "battery"]);
   assert.equal(s.style.cpu, "bar");
   assert.equal(s.style.storage, "number");
   assert.equal(s.unit, "ops");
@@ -102,10 +102,11 @@ test("readings can be hidden, moved and restyled", () => {
   let s = L.settingsOf(null);
   s = L.toggle(s, "memory");
   assert.deepEqual(L.shownOf(s), ["cpu", "storage", "network", "disk"]);
+  assert.ok(L.shownOf(L.toggle(s, "battery")).includes("battery"));
   s = L.move(s, "cpu", -1);
   assert.equal(s.order[0], "cpu");
   s = L.move(s, "disk", -1);
-  assert.deepEqual(s.order, ["cpu", "memory", "storage", "disk", "network"]);
+  assert.deepEqual(s.order, ["cpu", "memory", "storage", "disk", "network", "battery"]);
   assert.equal(L.nextStyle(s, "storage").style.storage, "bar");
   assert.equal(L.nextStyle(L.nextStyle(s, "storage"), "storage").style.storage, "number");
 });
@@ -131,7 +132,8 @@ cycles 88
 mw_in 0
 mw_load 21000
 macmon {"sys_power":23.5,"dc_in_power":0,"temp":{"cpu_temp_avg":61.2,"gpu_temp_avg":0},"fans":[{"rpm":0,"max_rpm":5300}],"battery_capacity_mah":7829,"battery_design_capacity_mah":8694,"battery_plugged":false,"cpu_power":9}`);
-  assert.deepEqual(r.sensors.battery, { percent: 82, state: "discharging", left: "3:12" });
+  assert.deepEqual(r.sensors.battery, { percent: 82, state: "discharging", left: "3:12", plugged: null, mode: null });
+  assert.equal(L.parse("os mac\nac 0\nbattery 4 discharging -").battery.plugged, false);
   assert.equal(r.sensors.load, 23.5);
   assert.equal(r.sensors.input, null);
   assert.equal(r.sensors.gpuTemp, null);
@@ -143,8 +145,15 @@ macmon {"sys_power":23.5,"dc_in_power":0,"temp":{"cpu_temp_avg":61.2,"gpu_temp_a
   assert.equal(L.watts(null), "–");
 });
 
-test("a battery is only short off its adapter", () => {
-  assert.equal(L.batteryLevel({ percent: 4, state: "discharging" }, false), 2);
-  assert.equal(L.batteryLevel({ percent: 20, state: "discharging" }, null), 1);
-  assert.equal(L.batteryLevel({ percent: 4, state: "charging" }, true), 0);
+test("the battery indicator tells the Mac's states apart", () => {
+  const of = (state, percent, plugged, mode = null) => L.powerOf({ state, percent, plugged, mode });
+  assert.deepEqual([of("charging", 40, true).mark, of("AC attached", 80, true).mark, of("charged", 100, true).mark, of("discharging", 60, false).mark], ["bolt", "plug", "plug", null]);
+  assert.equal(of("AC attached", 80, true).words, "On external power, not charging");
+  assert.equal(of("discharging", 17, true).kind, "draining");
+  assert.equal(of("discharging", 20, false).tone, "low");
+  assert.equal(of("charging", 4, true).tone, "plain");
+  assert.equal(of("discharging", 55, false, "low").tone, "saver");
+  assert.deepEqual(L.powerWords({ state: "charging", percent: 40, plugged: true, mode: "high", left: "0:41" }), ["Charging", "0:41 until full", "High Power Mode"]);
+  assert.equal(L.powerOf(null).kind, "none");
+  assert.equal(L.parse("os mac\nmode 2\nac 1\nbattery 100 charged -").battery.mode, "high");
 });

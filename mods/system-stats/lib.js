@@ -1,12 +1,12 @@
 // What the item decides: how the probe's answer is read, how counters become rates, what a person chose, and how numbers are
 // written. It imports nothing, so Node can test it.
 
-export const READINGS = ["cpu", "memory", "storage", "network", "disk"];
-export const NAMES = { cpu: "CPU", memory: "Memory", storage: "Storage", network: "Network", disk: "Disk activity" };
+export const READINGS = ["cpu", "memory", "storage", "network", "disk", "battery"];
+export const NAMES = { cpu: "CPU", memory: "Memory", storage: "Storage", network: "Network", disk: "Disk activity", battery: "Battery" };
 export const STYLES = { cpu: ["number", "bar", "graph"], memory: ["number", "bar", "graph"], storage: ["number", "bar"],
-  network: ["stacked", "number", "graph"], disk: ["stacked", "number", "graph"] };
+  network: ["stacked", "number", "graph"], disk: ["stacked", "number", "graph"], battery: ["bar", "number"] };
 export const EVERY = [1, 2, 5, 10];
-const DEFAULTS = { order: READINGS, hidden: [], style: { cpu: "graph", memory: "bar", storage: "number", network: "stacked", disk: "stacked" },
+const DEFAULTS = { order: READINGS, hidden: ["battery"], style: { cpu: "graph", memory: "bar", storage: "number", network: "stacked", disk: "stacked", battery: "bar" },
   unit: "bytes", storage: "free", every: 2, sensors: true };
 const KEPT = 180; // samples in the history
 
@@ -17,7 +17,9 @@ export function settingsOf(text) {
   const list = (v) => (Array.isArray(v) ? v.filter((id, i) => READINGS.includes(id) && v.indexOf(id) === i) : []);
   const order = [...list(s.order), ...READINGS.filter((id) => !list(s.order).includes(id))];
   const style = Object.fromEntries(READINGS.map((id) => [id, STYLES[id].includes(s.style?.[id]) ? s.style[id] : DEFAULTS.style[id]]));
-  return { order, hidden: list(s.hidden), style, unit: s.unit === "ops" ? "ops" : "bytes", storage: s.storage === "used" ? "used" : "free",
+  // A reading that is new to these settings stays as it comes: the battery starts out of the bar.
+  const hidden = [...list(s.hidden), ...DEFAULTS.hidden.filter((id) => !list(s.order).includes(id) && !list(s.hidden).includes(id))];
+  return { order, hidden, style, unit: s.unit === "ops" ? "ops" : "bytes", storage: s.storage === "used" ? "used" : "free",
     every: EVERY.includes(s.every) ? s.every : DEFAULTS.every, sensors: s.sensors !== false };
 }
 
@@ -33,7 +35,8 @@ export const nextStyle = (s, id) => ({ ...s, style: { ...s.style, [id]: STYLES[i
 
 // The probe prints a word and its values on each line.
 export function parse(text) {
-  const out = { os: null, cpu: null, ticks: null, load: null, cores: null, memory: null, swap: null, storage: null, net: {}, io: {}, byCpu: [], byMemory: [], sensors: null };
+  const out = { os: null, cpu: null, ticks: null, load: null, cores: null, memory: null, swap: null, storage: null, net: {}, io: {}, byCpu: [], byMemory: [], sensors: null, battery: null };
+  let ac = null, mode = null;
   const programs = [];
   // Power and sensors, only there when they were asked for. What a computer doesn't have stays null.
   const sensors = () => (out.sensors ??= { macmon: true, battery: null, cycles: null, health: null, cpuTemp: null, gpuTemp: null, fans: [], load: null, input: null, adapter: null, parts: null, plugged: null });
@@ -51,7 +54,9 @@ export function parse(text) {
     else if (word === "storage" && all(num.slice(0, 2), 2) && num[1] > 0) out.storage = { free: num[0], size: num[1] };
     else if (word === "net" && all(num.slice(1, 3), 2)) out.net[v[0]] = [num[1], num[2]];
     else if (word === "io" && all(num.slice(1, 5), 4)) out.io[v[0]] = num.slice(1, 5);
-    else if (word === "battery" && num[0] !== null) sensors().battery = { percent: num[0], state: (v[1] ?? "").replace(/_/g, " "), left: v[2] && v[2] !== "-" && v[2] !== "0:00" ? v[2] : null };
+    else if (word === "ac") ac = v[0] === "1";
+    else if (word === "mode") mode = ["auto", "low", "high"][num[0]] ?? null;
+    else if (word === "battery" && num[0] !== null) out.battery = { percent: num[0], state: (v[1] ?? "").replace(/_/g, " "), left: v[2] && v[2] !== "-" && v[2] !== "0:00" ? v[2] : null };
     else if (word === "cycles" && num[0] !== null) sensors().cycles = num[0];
     else if (word === "mw_in" && num[0] > 0) sensors().input = num[0] / 1000;
     else if (word === "mw_load" && num[0] > 0) sensors().load = num[0] / 1000;
@@ -62,6 +67,8 @@ export function parse(text) {
     else if (word === "macmon") fromMacmon(sensors(), line.trim().slice(7));
     else if (word === "proc" && num[0] !== null && num[1] !== null) programs.push({ cpu: num[0], memory: num[1] * 1024, name: v.slice(2).join(" ") });
   }
+  if (out.battery) Object.assign(out.battery, { plugged: ac, mode });
+  if (out.sensors) { out.sensors.battery = out.battery; out.sensors.plugged ??= ac; }
   out.byCpu = [...programs].sort((a, b) => b.cpu - a.cpu).slice(0, 3);
   out.byMemory = [...programs].sort((a, b) => b.memory - a.memory).slice(0, 3);
   return out;
@@ -107,7 +114,7 @@ export function sampleOf(prev, reading, at, every) {
     if (total > 0 && d("idle") >= 0) cpu = { busy: 100 - 100 * d("idle") / total, user: 100 * d("user") / total, system: 100 * d("system") / total };
   }
   const net = fresh ? grown(prev.reading.net, reading.net, seconds) : null, io = fresh ? grown(prev.reading.io, reading.io, seconds) : null;
-  return { at, cpu, memory: reading.memory, storage: reading.storage,
+  return { at, cpu, memory: reading.memory, storage: reading.storage, battery: reading.battery,
     net: net && { rx: net[0], tx: net[1] }, io: io && { read: io[0], write: io[1], reads: io[2], writes: io[3] } };
 }
 
@@ -166,16 +173,32 @@ export const level = {
   storage: (s) => (!s.storage ? 0 : s.storage.free < 20e9 ? 2 : s.storage.free < 50e9 ? 1 : 0),
   network: () => 0,
   disk: () => 0,
+  battery: (s) => ({ low: 2, saver: 1, plain: 0 })[powerOf(s.battery).tone],
 };
 
-// A battery on its adapter is never short.
-export const batteryLevel = (b, plugged) => (!b || (plugged !== false && b.state !== "discharging") ? 0 : b.percent < 10 ? 2 : b.percent < 25 ? 1 : 0);
+// The states the Mac's own battery indicator tells apart: what to call it, the mark to draw on it, and its colour.
+export function powerOf(b) {
+  if (!b) return { kind: "none", words: null, mark: null, tone: "plain" };
+  const state = (b.state ?? "").toLowerCase(), plugged = b.plugged ?? state !== "discharging";
+  const kind = !plugged ? "battery" : state === "discharging" ? "draining" : state === "charging" || state === "finishing charge" ? "charging" : state === "charged" || state === "full" ? "full" : "held";
+  const words = { battery: "On battery", draining: "Draining while plugged in", charging: state === "finishing charge" ? "Finishing charge" : "Charging", full: "Charged, on external power", held: "On external power, not charging" }[kind];
+  const short = (kind === "battery" || kind === "draining") && b.percent <= 20;
+  return { kind, words, mark: kind === "battery" ? null : kind === "charging" ? "bolt" : "plug", tone: short ? "low" : b.mode === "low" ? "saver" : "plain" };
+}
+
+// The indicator in words: its state, the time it has, and the power mode when it isn't the automatic one.
+export function powerWords(b) {
+  const p = powerOf(b);
+  if (p.kind === "none") return [];
+  const time = !b.left ? null : p.kind === "charging" ? `${b.left} until full` : p.kind === "battery" || p.kind === "draining" ? `${b.left} left` : null;
+  return [p.words, time, b.mode === "low" ? "Low Power Mode" : b.mode === "high" ? "High Power Mode" : null].filter(Boolean);
+}
 
 export const usedPart = (m) => (m ? m.used / m.total : null);
 export const storedPart = (s) => (s ? 1 - s.free / s.size : null);
 
 // Fixed widths, so numbers that change don't move what is beside them. An icon takes 16 of each.
-const WIDTHS = { number: { cpu: 48, memory: 48, storage: 58, network: 89, disk: 89 }, bar: { cpu: 22, memory: 22, storage: 22 },
+const WIDTHS = { number: { cpu: 48, memory: 48, storage: 58, network: 89, disk: 89, battery: 48 }, bar: { cpu: 22, memory: 22, storage: 22, battery: 50 },
   graph: { cpu: 48, memory: 48, network: 48, disk: 48 }, stacked: { network: 40, disk: 40 } };
 export const widthOf = (id, style) => WIDTHS[style][id];
 export const GAP = 12, PAD = 16;
