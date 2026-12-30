@@ -18,7 +18,7 @@ An item in the bottom bar with this computer's CPU, memory, storage, network spe
 - A reading that can't be had is a dash. After a silence longer than about three readings the graphs break, and no speed is worked out across it.
 - When the bar is too narrow, readings leave from the right end of the order.
 - After three failed readings the item is a `!`.
-- Power and sensors are read every 5 seconds while the card is open, never for the bar. Older than 20 seconds, they read "Reading…".
+- Power and sensors are read every 5 seconds while the card is open, never for the bar, and like the program lists by a script of their own: a slow one must not hold up the speeds. Older than 20 seconds, they read "Reading…".
 - On Windows the card says it reads macOS and Linux only.
 
 ## Built from
