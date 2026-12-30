@@ -1,0 +1,172 @@
+// What the item decides: how the probe's answer is read, how counters become rates, what a person chose, and how numbers are
+// written. It imports nothing, so Node can test it.
+
+export const READINGS = ["cpu", "memory", "storage", "network", "disk"];
+export const NAMES = { cpu: "CPU", memory: "Memory", storage: "Storage", network: "Network", disk: "Disk activity" };
+export const STYLES = { cpu: ["number", "bar", "graph"], memory: ["number", "bar", "graph"], storage: ["number", "bar"],
+  network: ["stacked", "number", "graph"], disk: ["stacked", "number", "graph"] };
+export const EVERY = [1, 2, 5, 10];
+const DEFAULTS = { order: READINGS, hidden: [], style: { cpu: "graph", memory: "bar", storage: "number", network: "stacked", disk: "stacked" },
+  unit: "bytes", storage: "free", every: 2 };
+const KEPT = 180; // samples in the history
+
+// Anything stored that no longer fits (an older version, a hand edit) falls back to the default, piece by piece.
+export function settingsOf(text) {
+  let s = {};
+  try { s = JSON.parse(text ?? "{}") ?? {}; } catch { /* the defaults */ }
+  const list = (v) => (Array.isArray(v) ? v.filter((id, i) => READINGS.includes(id) && v.indexOf(id) === i) : []);
+  const order = [...list(s.order), ...READINGS.filter((id) => !list(s.order).includes(id))];
+  const style = Object.fromEntries(READINGS.map((id) => [id, STYLES[id].includes(s.style?.[id]) ? s.style[id] : DEFAULTS.style[id]]));
+  return { order, hidden: list(s.hidden), style, unit: s.unit === "ops" ? "ops" : "bytes", storage: s.storage === "used" ? "used" : "free",
+    every: EVERY.includes(s.every) ? s.every : DEFAULTS.every };
+}
+
+export const shownOf = (s) => s.order.filter((id) => !s.hidden.includes(id));
+export const toggle = (s, id) => ({ ...s, hidden: s.hidden.includes(id) ? s.hidden.filter((h) => h !== id) : [...s.hidden, id] });
+export function move(s, id, by) {
+  const order = [...s.order], from = order.indexOf(id), to = from + by;
+  if (from < 0 || to < 0 || to >= order.length) return s;
+  [order[from], order[to]] = [order[to], order[from]];
+  return { ...s, order };
+}
+export const nextStyle = (s, id) => ({ ...s, style: { ...s.style, [id]: STYLES[id][(STYLES[id].indexOf(s.style[id]) + 1) % STYLES[id].length] } });
+
+// The probe prints a word and its values on each line.
+export function parse(text) {
+  const out = { os: null, cpu: null, ticks: null, load: null, cores: null, memory: null, swap: null, storage: null, net: {}, io: {}, byCpu: [], byMemory: [] };
+  const programs = [];
+  const n = (v) => (v !== undefined && v !== "" && Number.isFinite(Number(v)) ? Number(v) : null);
+  const all = (a, count) => (a.length === count && a.every((v) => v !== null) ? a : null);
+  for (const line of text.split("\n")) {
+    const [word, ...v] = line.trim().split(/\s+/), num = v.map(n);
+    if (word === "os") out.os = v[0] === "mac" || v[0] === "linux" ? v[0] : null;
+    else if (word === "cores") out.cores = num[0] ?? null;
+    else if (word === "load") out.load = num[0] ?? null;
+    else if (word === "cpu" && all(num.slice(0, 3), 3)) out.cpu = { user: num[0], system: num[1], busy: Math.max(0, Math.min(100, 100 - num[2])) };
+    else if (word === "ticks" && all(num.slice(0, 4), 4)) out.ticks = { user: num[0], system: num[1], idle: num[2], total: num[3] };
+    else if (word === "memory" && all(num.slice(0, 2), 2) && num[1] > 0) out.memory = { used: num[0], total: num[1], pressure: num[2] ?? 1 };
+    else if (word === "swap" && num[0] !== null) out.swap = num[0];
+    else if (word === "storage" && all(num.slice(0, 2), 2) && num[1] > 0) out.storage = { free: num[0], size: num[1] };
+    else if (word === "net" && all(num.slice(1, 3), 2)) out.net[v[0]] = [num[1], num[2]];
+    else if (word === "io" && all(num.slice(1, 5), 4)) out.io[v[0]] = num.slice(1, 5);
+    else if (word === "proc" && num[0] !== null && num[1] !== null) programs.push({ cpu: num[0], memory: num[1] * 1024, name: v.slice(2).join(" ") });
+  }
+  out.byCpu = [...programs].sort((a, b) => b.cpu - a.cpu).slice(0, 3);
+  out.byMemory = [...programs].sort((a, b) => b.memory - a.memory).slice(0, 3);
+  return out;
+}
+
+// What the counters grew by since the last reading, a second. A device that wasn't there before, or whose counter went back (it
+// was reset), isn't counted, so nothing shows as a burst.
+function grown(before, now, seconds) {
+  let total = null;
+  for (const [name, counts] of Object.entries(now)) {
+    const old = before[name];
+    if (!old || counts.some((c, i) => c < old[i])) continue;
+    total = counts.map((c, i) => (total?.[i] ?? 0) + (c - old[i]) / seconds);
+  }
+  return total;
+}
+
+// A sample from a reading and the one before it: { at, cpu, memory, storage, net, io }, each null when it can't be told. After a
+// long silence (a hidden window, a failed probe) the rates are unknown, not an average drawn as if it were now.
+export function sampleOf(prev, reading, at, every) {
+  const seconds = prev ? (at - prev.at) / 1000 : 0, fresh = prev && seconds > 0.2 && seconds <= gapOf(every);
+  const ticks = fresh && reading.ticks && prev.reading.ticks;
+  let cpu = reading.cpu;
+  if (!cpu && ticks) {
+    const d = (k) => reading.ticks[k] - prev.reading.ticks[k], total = d("total");
+    if (total > 0 && d("idle") >= 0) cpu = { busy: 100 - 100 * d("idle") / total, user: 100 * d("user") / total, system: 100 * d("system") / total };
+  }
+  const net = fresh ? grown(prev.reading.net, reading.net, seconds) : null, io = fresh ? grown(prev.reading.io, reading.io, seconds) : null;
+  return { at, cpu, memory: reading.memory, storage: reading.storage,
+    net: net && { rx: net[0], tx: net[1] }, io: io && { read: io[0], write: io[1], reads: io[2], writes: io[3] } };
+}
+
+export const gapOf = (every) => 2.5 * every + 3; // seconds
+
+export const keep = (history, sample) => [...history, sample].slice(-KEPT);
+
+// The runs of samples that have the value, newest window first cut to `span` seconds: a missing value or a long silence ends a
+// run, so a gap is drawn as a gap. Each point is [across 0..1, value].
+export function runs(history, value, now, span, every) {
+  const out = [];
+  let run = null, last = null;
+  for (const s of history) {
+    const x = 1 - (now - s.at) / 1000 / span, v = value(s);
+    if (x < 0 || x > 1) continue;
+    if (v === null || v === undefined || (last !== null && (s.at - last) / 1000 > gapOf(every))) run = null;
+    if (v === null || v === undefined) { last = null; continue; }
+    if (!run) out.push(run = []);
+    run.push([x, v]);
+    last = s.at;
+  }
+  return out;
+}
+
+// The top of a graph of rates: the highest it shows, but never so low that noise fills it.
+export const scaleOf = (floor, ...lines) => Math.max(floor, ...lines.flatMap((runs) => runs.flatMap((r) => r.map(([, v]) => v))));
+
+const step = (v, units, base) => {
+  let i = 0;
+  while (v >= base - 0.5 && i < units.length - 1) { v /= base; i++; }
+  return [v >= 9.95 || i === 0 ? String(Math.round(v)) : v.toFixed(1), units[i]];
+};
+
+// Bytes a second, 1000 to a step as macOS counts them: "0 B/s", "12 KB/s", "3.4 MB/s". In the bar it's shorter: "12K".
+export function rate(v, short = false) {
+  if (v === null || v === undefined) return "–";
+  const [n, u] = step(v, ["B", "KB", "MB", "GB"], 1000);
+  return short ? `${n}${u === "B" ? "B" : u[0]}` : `${n} ${u}/s`;
+}
+
+export function ops(v, short = false) {
+  if (v === null || v === undefined) return "–";
+  const [n, u] = step(v, ["", "k", "M"], 1000);
+  return short ? `${n}${u}` : `${n}${u} IO/s`;
+}
+
+export const gigabytes = (b) => (b >= 999.5e9 ? `${(b / 1e12).toFixed(1)} TB` : `${Math.round(b / 1e9)} GB`);
+export const gib = (b) => (b / 2 ** 30 >= 9.95 ? `${Math.round(b / 2 ** 30)} GB` : `${(b / 2 ** 30).toFixed(1)} GB`);
+export const percent = (v) => (v === null || v === undefined ? "–" : `${Math.round(v)}%`);
+
+// 0 fine, 1 getting tight, 2 a problem.
+export const level = {
+  cpu: (s) => (s.cpu && s.cpu.busy >= 90 ? 1 : 0),
+  memory: (s) => (s.memory?.pressure >= 4 ? 2 : s.memory?.pressure >= 2 ? 1 : 0),
+  storage: (s) => (!s.storage ? 0 : s.storage.free < 20e9 ? 2 : s.storage.free < 50e9 ? 1 : 0),
+  network: () => 0,
+  disk: () => 0,
+};
+
+export const usedPart = (m) => (m ? m.used / m.total : null);
+export const storedPart = (s) => (s ? 1 - s.free / s.size : null);
+
+// Fixed widths, so numbers that change don't move what is beside them. An icon takes 16 of each.
+const WIDTHS = { number: { cpu: 48, memory: 48, storage: 58, network: 89, disk: 89 }, bar: { cpu: 22, memory: 22, storage: 22 },
+  graph: { cpu: 48, memory: 48, network: 48, disk: 48 }, stacked: { network: 40, disk: 40 } };
+export const widthOf = (id, style) => WIDTHS[style][id];
+export const GAP = 12, PAD = 16;
+
+// The readings that fit in `room`, from the front of the order: the last ones go first. There is always one.
+export function fit(ids, styles, room) {
+  const out = [];
+  let used = PAD;
+  for (const id of ids) {
+    used += widthOf(id, styles[id]) + (out.length ? GAP : 0);
+    if (out.length && used > room) break;
+    out.push(id);
+  }
+  return out;
+}
+export const fullWidth = (ids, styles) => (ids.length ? PAD + ids.reduce((w, id) => w + widthOf(id, styles[id]), 0) + GAP * (ids.length - 1) : 46);
+
+// Where a layout has the item's own block: it, and what holds it.
+export function placeOf(node, parent = null) {
+  if (node?.content?.mod === "system-stats") return { block: node, parent };
+  for (const child of node?.children ?? []) {
+    const found = placeOf(child, node);
+    if (found) return found;
+  }
+  return null;
+}

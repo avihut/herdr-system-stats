@@ -1,0 +1,9 @@
+{
+  "place": "none",
+  "title": "System stats",
+  "palette": [
+    { "title": "System stats", "command": "system-stats.show", "words": "cpu processor memory ram storage network upload download disk activity monitor" },
+    { "title": "System stats: settings", "command": "system-stats.settings", "words": "customize readings order graph bar number interval" },
+    { "title": "System stats: disk activity as throughput or operations", "command": "system-stats.disk", "words": "reads writes iops bytes" }
+  ]
+}
