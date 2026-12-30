@@ -42,7 +42,7 @@ const { SystemStats } = await import(pathToFileURL(join(temp, "item.js")));
 const { states } = await import(pathToFileURL(join(temp, "states.js")));
 const cx = { notify() {}, spawn() {}, timer: { every: () => ({ cancel() {} }) } };
 const drawn = (name) => {
-  const u = Object.assign(new SystemStats(cx), states[name]);
+  const u = Object.assign(new SystemStats(cx), states[name]());
   const card = u.open ? u.card(new Proxy({}, { get: (o, k) => String(k) })) : null;
   return { bar: u.item().words.join("|"), card: card?.words.join("|") ?? "" };
 };
@@ -71,4 +71,13 @@ test("trouble is said, and a narrow bar leaves readings out", () => {
   assert.match(drawn("cardOff").card, /isn't answering/);
   assert.ok(drawn("narrow").bar.length < drawn("bar").bar.length);
   assert.match(drawn("settings").card, /In the bar, left to right/);
+});
+
+test("the card's own readings don't hold up the others", async () => {
+  const u = Object.assign(new SystemStats(cx), { open: true });
+  let ran = 0;
+  u.readCard = async () => { ran++; };
+  u.tickCard({ spawn: (f) => f({ notify() {} }) });
+  u.tickCard({ spawn: (f) => f({ notify() {} }) });
+  assert.equal(ran, 1);
 });

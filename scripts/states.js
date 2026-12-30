@@ -1,6 +1,6 @@
 // Made-up readings for scripts/check.js, by name of the state: what the item would have after a few minutes. No real program,
 // disk or interface is in them.
-import { keep, settingsOf, READINGS } from "./lib.js";
+import { settingsOf, READINGS } from "./lib.js";
 import { now } from "./now.js";
 
 const wave = (i, k) => Math.abs(Math.sin(i / (6 + k)) * 0.7 + Math.sin(i / (2.3 + k)) * 0.3);
@@ -11,13 +11,16 @@ const GB = 1e9, gi = 2 ** 30;
 const LAPTOP = { macmon: true, battery: { percent: 82, state: "charging", left: "0:41" }, cycles: 88, health: 90, cpuTemp: 61, gpuTemp: 49,
   fans: [{ rpm: 1590, max: 5350 }, { rpm: 1700, max: 5780 }], load: 34, input: 72, adapter: 140, parts: { cpu: 18, gpu: 1.2, ram: 2.6 }, plugged: true };
 
-function made({ sensors = LAPTOP, set = {}, samples = 90, gap = null, peak = 1, pressure = 1, free = 1200 * GB, missing = [], late = 0, ...more }) {
+// A state is built only when it is drawn: Herdr stops a script that runs long, and building all of them does on a busy computer.
+const made = (options) => Object.assign(() => build(options), { shown: Boolean(options.shown) });
+
+function build({ sensors = LAPTOP, set = {}, samples = 90, gap = null, peak = 1, pressure = 1, free = 1200 * GB, missing = [], late = 0, ...more }) {
   const s = settingsOf(JSON.stringify(set));
-  let history = [];
+  const history = [];
   for (let i = 0; i < samples; i++) {
     if (gap && i >= gap[0] && i < gap[1]) continue;
     const at = now - late - (samples - 1 - i) * s.every * 1000;
-    history = keep(history, {
+    history.push({
       at,
       cpu: missing.includes("cpu") ? null : { busy: Math.min(100, 100 * wave(i, 1) * peak), user: 60 * wave(i, 1) * peak, system: 30 * wave(i, 1) * peak },
       memory: missing.includes("memory") ? null : { used: (18 + 4 * wave(i, 3)) * gi * (pressure > 1 ? 1.45 : 1), total: 32 * gi, pressure },

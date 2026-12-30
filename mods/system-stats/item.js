@@ -31,13 +31,15 @@ export class SystemStats {
     this.room = null; // how wide the bar lets the item be
     this.boxes = {};
     this.startedAt = 0;
+    this.cardFailedAt = 0;
     cx.timer.every(250, (cx) => this.tick(cx));
   }
 
-  // One probe at a time, and none while the window is hidden.
+  // One probe of each kind at a time, and none while the window is hidden.
   tick(cx) {
-    if (this.busy || this.other || checking() || window()?.visible === false) return;
-    if (Date.now() - this.startedAt < this.set.every * 1000 - 100) return;
+    if (this.other || checking() || window()?.visible === false) return;
+    this.tickCard(cx);
+    if (this.busy || Date.now() - this.startedAt < this.set.every * 1000 - 100) return;
     this.busy = true;
     this.startedAt = Date.now();
     cx.spawn(async (cx) => {
@@ -46,14 +48,36 @@ export class SystemStats {
     });
   }
 
+  // What only the card shows is read on its own: listing programs and asking the sensors can take seconds on a busy computer,
+  // and the speeds would read as a gap.
+  tickCard(cx) {
+    const now = Date.now(), k = this.kept, want = [];
+    if (this.busyCard || !this.open || this.editing || now - this.cardFailedAt < PROCESSES_EVERY) return;
+    if (now - k.listedAt >= PROCESSES_EVERY) want.push("processes");
+    if (this.set.sensors && now - k.sensedAt >= SENSORS_EVERY) want.push("sensors");
+    if (!want.length) return;
+    this.busyCard = true;
+    cx.spawn(async (cx) => {
+      try { await this.readCard(want); } finally { this.busyCard = false; }
+      cx.notify();
+    });
+  }
+
+  async readCard(want) {
+    let reading;
+    try { reading = L.parse((await exec("sh", ["-c", script(want)], { timeout: 15000 })).stdout); } catch { reading = null; }
+    const k = this.kept, at = Date.now();
+    if (!reading?.os) { this.cardFailedAt = at; return; }
+    if (want.includes("processes")) { k.byCpu = reading.byCpu; k.byMemory = reading.byMemory; k.listedAt = at; }
+    if (want.includes("sensors")) { k.sensors = reading.sensors; k.sensedAt = at; }
+  }
+
   async read() {
     const now = Date.now(), k = this.kept;
     const want = ["cpu", "memory", "network"];
     if (now - k.storedAt >= STORAGE_EVERY) want.push("storage");
     if (this.open || L.shownOf(this.set).includes("disk")) want.push("disk");
     if (L.shownOf(this.set).includes("battery")) want.push("battery");
-    if (this.open && !this.editing && now - k.listedAt >= PROCESSES_EVERY) want.push("processes");
-    if (this.open && !this.editing && this.set.sensors && now - k.sensedAt >= SENSORS_EVERY) want.push("sensors");
     let reading;
     try {
       const r = await exec("sh", ["-c", script(want)], { timeout: 15000 });
@@ -65,8 +89,6 @@ export class SystemStats {
     const at = Date.now();
     if (want.includes("storage") && reading.storage) { k.storage = reading.storage; k.storedAt = at; }
     reading.storage = k.storage;
-    if (want.includes("processes")) { k.byCpu = reading.byCpu; k.byMemory = reading.byMemory; k.listedAt = at; }
-    if (want.includes("sensors")) { k.sensors = reading.sensors; k.sensedAt = at; }
     k.cores = reading.cores ?? k.cores;
     this.history = L.keep(this.history, L.sampleOf(this.last, reading, at, this.set.every));
     this.last = { at, reading };
