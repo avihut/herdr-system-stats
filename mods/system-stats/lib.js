@@ -7,7 +7,7 @@ export const STYLES = { cpu: ["number", "bar", "graph"], memory: ["number", "bar
   network: ["stacked", "number", "graph"], disk: ["stacked", "number", "graph"] };
 export const EVERY = [1, 2, 5, 10];
 const DEFAULTS = { order: READINGS, hidden: [], style: { cpu: "graph", memory: "bar", storage: "number", network: "stacked", disk: "stacked" },
-  unit: "bytes", storage: "free", every: 2 };
+  unit: "bytes", storage: "free", every: 2, sensors: true };
 const KEPT = 180; // samples in the history
 
 // Anything stored that no longer fits (an older version, a hand edit) falls back to the default, piece by piece.
@@ -18,7 +18,7 @@ export function settingsOf(text) {
   const order = [...list(s.order), ...READINGS.filter((id) => !list(s.order).includes(id))];
   const style = Object.fromEntries(READINGS.map((id) => [id, STYLES[id].includes(s.style?.[id]) ? s.style[id] : DEFAULTS.style[id]]));
   return { order, hidden: list(s.hidden), style, unit: s.unit === "ops" ? "ops" : "bytes", storage: s.storage === "used" ? "used" : "free",
-    every: EVERY.includes(s.every) ? s.every : DEFAULTS.every };
+    every: EVERY.includes(s.every) ? s.every : DEFAULTS.every, sensors: s.sensors !== false };
 }
 
 export const shownOf = (s) => s.order.filter((id) => !s.hidden.includes(id));
@@ -33,8 +33,10 @@ export const nextStyle = (s, id) => ({ ...s, style: { ...s.style, [id]: STYLES[i
 
 // The probe prints a word and its values on each line.
 export function parse(text) {
-  const out = { os: null, cpu: null, ticks: null, load: null, cores: null, memory: null, swap: null, storage: null, net: {}, io: {}, byCpu: [], byMemory: [] };
+  const out = { os: null, cpu: null, ticks: null, load: null, cores: null, memory: null, swap: null, storage: null, net: {}, io: {}, byCpu: [], byMemory: [], sensors: null };
   const programs = [];
+  // Power and sensors, only there when they were asked for. What a computer doesn't have stays null.
+  const sensors = () => (out.sensors ??= { macmon: true, battery: null, cycles: null, health: null, cpuTemp: null, gpuTemp: null, fans: [], load: null, input: null, adapter: null, parts: null, plugged: null });
   const n = (v) => (v !== undefined && v !== "" && Number.isFinite(Number(v)) ? Number(v) : null);
   const all = (a, count) => (a.length === count && a.every((v) => v !== null) ? a : null);
   for (const line of text.split("\n")) {
@@ -49,11 +51,37 @@ export function parse(text) {
     else if (word === "storage" && all(num.slice(0, 2), 2) && num[1] > 0) out.storage = { free: num[0], size: num[1] };
     else if (word === "net" && all(num.slice(1, 3), 2)) out.net[v[0]] = [num[1], num[2]];
     else if (word === "io" && all(num.slice(1, 5), 4)) out.io[v[0]] = num.slice(1, 5);
+    else if (word === "battery" && num[0] !== null) sensors().battery = { percent: num[0], state: (v[1] ?? "").replace(/_/g, " "), left: v[2] && v[2] !== "-" && v[2] !== "0:00" ? v[2] : null };
+    else if (word === "cycles" && num[0] !== null) sensors().cycles = num[0];
+    else if (word === "mw_in" && num[0] > 0) sensors().input = num[0] / 1000;
+    else if (word === "mw_load" && num[0] > 0) sensors().load = num[0] / 1000;
+    else if (word === "adapter" && num[0] > 0) sensors().adapter = num[0];
+    else if (word === "temp_cpu" && num[0] > 0) sensors().cpuTemp = num[0];
+    else if (word === "fan" && num[0] !== null) sensors().fans.push({ rpm: num[0], max: num[1] });
+    else if (word === "nomacmon") sensors().macmon = false;
+    else if (word === "macmon") fromMacmon(sensors(), line.trim().slice(7));
     else if (word === "proc" && num[0] !== null && num[1] !== null) programs.push({ cpu: num[0], memory: num[1] * 1024, name: v.slice(2).join(" ") });
   }
   out.byCpu = [...programs].sort((a, b) => b.cpu - a.cpu).slice(0, 3);
   out.byMemory = [...programs].sort((a, b) => b.memory - a.memory).slice(0, 3);
   return out;
+}
+
+// macmon's one line of JSON. Its own figures for the power win over the battery's.
+function fromMacmon(s, text) {
+  let m;
+  try { m = JSON.parse(text); } catch { return; }
+  const n = (v) => (Number.isFinite(v) && v > 0 ? v : null);
+  s.cpuTemp = n(m.temp?.cpu_temp_avg) ?? s.cpuTemp;
+  s.gpuTemp = n(m.temp?.gpu_temp_avg);
+  if (Array.isArray(m.fans)) s.fans = m.fans.filter((f) => Number.isFinite(f.rpm)).map((f) => ({ rpm: f.rpm, max: n(f.max_rpm) }));
+  s.load = n(m.sys_power) ?? s.load;
+  s.input = n(m.dc_in_power) ?? s.input;
+  s.adapter = n(m.adapter_watts) ?? s.adapter;
+  s.cycles = m.battery_cycles ?? s.cycles;
+  if (n(m.battery_capacity_mah) && n(m.battery_design_capacity_mah)) s.health = Math.min(100, 100 * m.battery_capacity_mah / m.battery_design_capacity_mah);
+  if (typeof m.battery_plugged === "boolean") s.plugged = m.battery_plugged;
+  s.parts = { cpu: m.cpu_power, gpu: m.gpu_power, ram: m.ram_power };
 }
 
 // What the counters grew by since the last reading, a second. A device that wasn't there before, or whose counter went back (it
@@ -128,6 +156,7 @@ export function ops(v, short = false) {
 
 export const gigabytes = (b) => (b >= 999.5e9 ? `${(b / 1e12).toFixed(1)} TB` : `${Math.round(b / 1e9)} GB`);
 export const gib = (b) => (b / 2 ** 30 >= 9.95 ? `${Math.round(b / 2 ** 30)} GB` : `${(b / 2 ** 30).toFixed(1)} GB`);
+export const watts = (w) => (w === null || w === undefined ? "–" : `${w >= 9.95 ? Math.round(w) : w.toFixed(1)} W`);
 export const percent = (v) => (v === null || v === undefined ? "–" : `${Math.round(v)}%`);
 
 // 0 fine, 1 getting tight, 2 a problem.

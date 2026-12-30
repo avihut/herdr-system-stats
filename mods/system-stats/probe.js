@@ -21,6 +21,13 @@ sysctl -n vm.loadavg hw.logicalcpu | awk 'NR==1{print "load", $2} NR==2{print "c
       if(kv[1]=="\\"Bytes (Read)\\"")r=kv[2]; else if(kv[1]=="\\"Bytes (Write)\\"")w=kv[2];
       else if(kv[1]=="\\"Operations (Read)\\"")ro=kv[2]; else if(kv[1]=="\\"Operations (Write)\\"")wo=kv[2]}
       if(r!="")print "io", dev, r, w, ro, wo}'`,
+  // Battery, watts and, where macmon is installed, temperatures and fans. Read only while the card shows.
+  sensors: `pmset -g batt | awk '/InternalBattery/{if(match($0,/[0-9]+%/)){p=substr($0,RSTART,RLENGTH-1); split($0,f,";"); s=f[2]; sub(/^ +/,"",s); gsub(/ /,"_",s); t="-"; if(match($0,/[0-9]+:[0-9]+ remaining/)){split(substr($0,RSTART,RLENGTH),r," "); t=r[1]} print "battery", p, s, t}}'
+ioreg -r -c AppleSmartBattery -w0 | awk 'function num(k){ if(match($0,"\\"" k "\\"=[0-9]+")){v=substr($0,RSTART,RLENGTH); sub(/.*=/,"",v); return v} return "" }
+  /^[ |]*"CycleCount" = /{print "cycles", $NF} /"PowerTelemetryData"/{v=num("SystemPowerIn"); if(v!="")print "mw_in", v; v=num("SystemLoad"); if(v!="")print "mw_load", v}
+  /^[ |]*"AdapterDetails" = /{v=num("Watts"); if(v!="")print "adapter", v}'
+m=$(command -v macmon || echo /opt/homebrew/bin/macmon)
+if [ -x "$m" ]; then "$m" pipe -s 1 -i 200 2>/dev/null | head -1 | sed 's/^/macmon /'; else echo nomacmon; fi`,
   processes: `ps -Aceo pcpu=,rss=,comm= | sed 's/^/proc /'`,
 };
 
@@ -36,6 +43,13 @@ df -Pk "$HOME" $w 2>/dev/null | awk 'NR>1 && $4~/^[0-9]+$/ && (NR==2 || $4<f){f=
   network: `hw=; for i in /sys/class/net/*; do [ -e "$i/device" ] && hw="$hw \${i##*/}"; done
 awk -v hw="$hw" 'BEGIN{split(hw,a," "); for(k in a)want[a[k]]=1} NR>2{sub(/:/," "); if(hw==""?$1!="lo":($1 in want))print "net",$1,$2,$10}' /proc/net/dev`,
   disk: `for d in /sys/block/*; do [ -e "$d/device" ] && awk -v d="\${d##*/}" '$3==d{printf "io %s %.0f %.0f %s %s\\n",d,$6*512,$10*512,$4,$8}' /proc/diskstats; done`,
+  sensors: `for b in /sys/class/power_supply/BAT*; do [ -r "$b/capacity" ] || continue
+  echo "battery $(cat "$b/capacity") $(tr 'A-Z ' 'a-z_' <"$b/status") -"; [ -r "$b/cycle_count" ] && echo "cycles $(cat "$b/cycle_count")"
+  [ "$(cat "$b/status")" = Discharging ] && [ -r "$b/power_now" ] && awk '{printf "mw_load %.0f\\n",$1/1000}' "$b/power_now"; break; done
+for h in /sys/class/hwmon/hwmon*; do
+  case "$(cat "$h/name" 2>/dev/null)" in coretemp|k10temp|zenpower|cpu_thermal) cat "$h"/temp*_input 2>/dev/null | sort -n | tail -1 | awk '$1>0{printf "temp_cpu %.1f\\n",$1/1000}';; esac
+  for f in "$h"/fan*_input; do [ -r "$f" ] && echo "fan $(cat "$f") $(cat "\${f%_input}_max" 2>/dev/null || echo -)"; done
+done`,
   processes: `ps -eo pcpu=,rss=,comm= | sed 's/^/proc /'`,
 };
 

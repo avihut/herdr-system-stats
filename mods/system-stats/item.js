@@ -11,7 +11,7 @@ import * as L from "./lib.js";
 import { pointerGone, pointerMoved, within } from "./pointer.js";
 import { script } from "./probe.js";
 
-const KEY = "system-stats.settings", WIDTH = 340, STORAGE_EVERY = 30000, PROCESSES_EVERY = 5000, BAR_POINTS = 30, CARD_POINTS = 90;
+const KEY = "system-stats.settings", WIDTH = 340, STORAGE_EVERY = 30000, PROCESSES_EVERY = 5000, SENSORS_EVERY = 5000, SENSORS_OLD = 20000, BAR_POINTS = 30, CARD_POINTS = 90;
 // The lowest the top of a graph of rates goes, so that a quiet machine draws a low line and not noise.
 const FLOOR = { bytes: 100 * 1024, ops: 100 };
 const STYLE_NAMES = { number: "Number", bar: "Bar", graph: "Graph", stacked: "Stacked" };
@@ -22,7 +22,7 @@ export class SystemStats {
     this.set = L.settingsOf(localStorage.getItem(KEY));
     this.history = [];
     this.last = null; // the reading before, to tell rates from counters
-    this.kept = { storage: null, storedAt: 0, cores: null, byCpu: [], byMemory: [], listedAt: 0 };
+    this.kept = { storage: null, storedAt: 0, cores: null, byCpu: [], byMemory: [], listedAt: 0, sensors: null, sensedAt: 0 };
     this.failed = 0;
     this.other = false; // neither macOS nor Linux
     this.open = false; // the card shows
@@ -52,6 +52,7 @@ export class SystemStats {
     if (now - k.storedAt >= STORAGE_EVERY) want.push("storage");
     if (this.open || L.shownOf(this.set).includes("disk")) want.push("disk");
     if (this.open && !this.editing && now - k.listedAt >= PROCESSES_EVERY) want.push("processes");
+    if (this.open && !this.editing && this.set.sensors && now - k.sensedAt >= SENSORS_EVERY) want.push("sensors");
     let reading;
     try {
       const r = await exec("sh", ["-c", script(want)], { timeout: 15000 });
@@ -64,6 +65,7 @@ export class SystemStats {
     if (want.includes("storage") && reading.storage) { k.storage = reading.storage; k.storedAt = at; }
     reading.storage = k.storage;
     if (want.includes("processes")) { k.byCpu = reading.byCpu; k.byMemory = reading.byMemory; k.listedAt = at; }
+    if (want.includes("sensors")) { k.sensors = reading.sensors; k.sensedAt = at; }
     k.cores = reading.cores ?? k.cores;
     this.history = L.keep(this.history, L.sampleOf(this.last, reading, at, this.set.every));
     this.last = { at, reading };
@@ -149,7 +151,7 @@ export class SystemStats {
   }
 
   mark(t, mark, ink) {
-    return mark === "up" || mark === "down" ? this.icon(mark, 8, ink) : div().flex_none().w(8).text_color(ink).child(mark);
+    return mark === "up" || mark === "down" ? this.icon(mark, 8, ink) : div().flex_none().w(10).text_color(ink).child(mark);
   }
 
   // One reading in the bar, at its fixed width.
@@ -199,7 +201,8 @@ export class SystemStats {
     if (this.other) return card.child(div().text_color(t.muted).child("Reads macOS and Linux only."));
     if (!this.history.length) return card.child(div().text_color(t.muted).child(this.failed ? "This computer isn't answering." : "Reading…")).child(this.footer(t));
     return card.when(this.failed >= 3, (el) => el.child(div().text_size(11).text_color(t.blocked).child("This computer isn't answering. The graphs stop where it did.")))
-      .children(this.set.order.map((id) => this.section(t, id))).child(this.footer(t));
+      .children(this.set.order.map((id) => this.section(t, id)))
+      .when(this.set.sensors, (el) => el.child(this.sensors(t))).child(this.footer(t));
   }
 
   section(t, id) {
@@ -236,6 +239,28 @@ export class SystemStats {
     return box.child(head(now)).child(this.graph(t, id, inner, 44, CARD_POINTS, t.hover))
       .child(small(`Peak ${pair.map((l) => `${this.format(id, peak(l))} ${l.name.toLowerCase()}`).join(" · ")}`))
       .when(id === "disk" && Boolean(other), (el) => el.child(small(other)));
+  }
+
+  // Power, temperatures and fans: for the card only. A row for what this computer has, a dash for what couldn't be read.
+  sensors(t) {
+    const s = this.kept.sensors, fresh = s && Date.now() - this.kept.sensedAt <= SENSORS_OLD;
+    const row = (name, value, more) => v_flex().gap(1).flex_none()
+      .child(h_flex().gap(8).child(div().flex_1().min_w(0).text_color(t.muted).child(name)).child(div().flex_none().child(value)))
+      .when(Boolean(more), (el) => el.child(div().w_full().text_size(10.5).text_color(t.muted).child(more)));
+    const box = v_flex().id("system-stats-sensors").gap(5).flex_none().pt(10).border_t(1).border_color(t.border)
+      .child(h_flex().gap(7).items_center().child(this.icon("power", 13, t.muted)).child("Power and sensors"));
+    if (!fresh) return box.child(div().text_size(11).text_color(t.muted).child("Reading…"));
+    const b = s.battery, join = (list) => list.filter(Boolean).join(" · ");
+    if (b) box.child(row("Battery", `${Math.round(b.percent)}%`, join([b.state, b.left && `${b.left} left`, s.health !== null && `health ${L.percent(s.health)}`, s.cycles !== null && `${s.cycles} cycles`])));
+    const degrees = (v) => `${Math.round(v)} °C`;
+    if (s.cpuTemp !== null || s.gpuTemp !== null) box.child(row("Temperature", join([s.cpuTemp !== null && `CPU ${degrees(s.cpuTemp)}`, s.gpuTemp !== null && `GPU ${degrees(s.gpuTemp)}`])));
+    if (s.fans.length) box.child(row(s.fans.length > 1 ? "Fans" : "Fan", `${s.fans.map((f) => Math.round(f.rpm)).join(" · ")} rpm`, s.fans.every((f) => f.max) ? `Up to ${s.fans.map((f) => Math.round(f.max)).join(" · ")} rpm` : null));
+    const parts = s.parts && join([["CPU", s.parts.cpu], ["GPU", s.parts.gpu], ["memory", s.parts.ram]].map(([n, w]) => Number.isFinite(w) && `${n} ${L.watts(w)}`));
+    box.child(row("Power use", L.watts(s.load), parts));
+    const onBattery = b && (s.plugged === false || b.state === "discharging");
+    box.child(row("Power input", onBattery ? "On battery" : L.watts(s.input), !onBattery && s.adapter !== null ? `From a ${Math.round(s.adapter)} W adapter` : null));
+    if (!s.macmon) box.child(div().w_full().text_size(10.5).text_color(t.muted).child("Temperatures and fans need macmon: brew install macmon"));
+    return box;
   }
 
   footer(t) {
@@ -280,7 +305,8 @@ export class SystemStats {
       v_flex().gap(7).flex_none().pt(10).border_t(1).border_color(t.border)
         .child(option("Disk activity", "unit", [["bytes", "Throughput"], ["ops", "Operations"]]))
         .child(option("Storage", "storage", [["free", "Free"], ["used", "Used"]]))
-        .child(option("Read every", "every", L.EVERY.map((v) => [v, `${v} s`]))),
+        .child(option("Read every", "every", L.EVERY.map((v) => [v, `${v} s`])))
+        .child(option("Power and sensors", "sensors", [[true, "In the card"], [false, "Off"]])),
       h_flex().flex_none().items_center().text_size(10.5).text_color(t.muted)
         .child(div().flex_1().child("A narrow window leaves out the last ones."))
         .child(div().id("system-stats-done").px(9).py(2).rounded(4).cursor_pointer().bg(t.hover).text_color(t.foreground).hover((s) => s.bg(t.input))

@@ -7,8 +7,8 @@ An item in the bottom bar with this computer's CPU, memory, storage, network spe
 1. **The item**, 20px high in a 28px bar, 11.8px type. Each reading has a fixed width, so numbers that change don't move their neighbors.
    - CPU, memory and storage: a 12px icon, then a number, an upright 6 by 14px meter, or a 32 by 14px graph.
    - Network and disk activity: two 9px lines, up over down (arrows) and read over write (R, W), or both side by side, or a graph mirrored around its middle.
-2. **The card**, 340px wide, over the item with its right edge on the item's. For each reading, in the bar's order: an icon, a name and the current value in semibold, then its graph, then a 10.5px line in `muted`. Under CPU and memory the three programs that use the most. At the bottom what time the graphs cover, and Settings.
-3. **Settings**, in the card: a row for each reading with a box to show it, its looks and arrows to move it, then disk activity as throughput or operations, storage as free or used, and how often to read.
+2. **The card**, 340px wide, over the item with its right edge on the item's. For each reading, in the bar's order: an icon, a name and the current value in semibold, then its graph, then a 10.5px line in `muted`. Under CPU and memory the three programs that use the most. Then power and sensors, behind a rule: a row each for battery, temperature, fans, power use and power input, the name in `muted` and the value at the right, with a 10.5px line under some. At the bottom what time the graphs cover, and Settings.
+3. **Settings**, in the card: a row for each reading with a box to show it, its looks and arrows to move it, then disk activity as throughput or operations, storage as free or used, how often to read, and whether the card has power and sensors.
 
 ## How it behaves
 
@@ -17,6 +17,7 @@ An item in the bottom bar with this computer's CPU, memory, storage, network spe
 - A reading that can't be had is a dash. After a silence longer than about three readings the graphs break, and no speed is worked out across it.
 - When the bar is too narrow, readings leave from the right end of the order.
 - After three failed readings the item is a `!`.
+- Power and sensors are read every 5 seconds while the card is open, never for the bar. Older than 20 seconds, they read "Reading…".
 - On Windows the card says it reads macOS and Linux only.
 
 ## Built from
@@ -26,6 +27,7 @@ An item in the bottom bar with this computer's CPU, memory, storage, network spe
 
 ## Watch out
 
+- `PowerTelemetryData` in `ioreg -r -c AppleSmartBattery` has the power in and the system's load in milliwatts; `macmon` has both, and temperatures and fans. macOS gives fan speeds to no shell command of its own.
 - Counters only grow: a speed is the difference of two readings over the time between them. Skip a device that wasn't in the last one, or whose counter went back.
 - `iostat -n 0 -c 2 -w 1` gives the processor's share of the last second on macOS, so a macOS reading takes a second.
 - `ioreg` shows a disk's counters on its driver, which needs `-l` with `-r -c IOBlockStorageDevice`. Disk images are under devices whose interconnect is a "Virtual Interface".

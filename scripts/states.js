@@ -7,7 +7,11 @@ const wave = (i, k) => Math.abs(Math.sin(i / (6 + k)) * 0.7 + Math.sin(i / (2.3 
 const GB = 1e9, gi = 2 ** 30;
 
 // `gap` leaves out a stretch of the samples; `missing` readings are unknown throughout.
-function made({ set = {}, samples = 90, gap = null, peak = 1, pressure = 1, free = 1200 * GB, missing = [], late = 0, ...more }) {
+// A laptop on its adapter with everything read.
+const LAPTOP = { macmon: true, battery: { percent: 82, state: "charging", left: "0:41" }, cycles: 88, health: 90, cpuTemp: 61, gpuTemp: 49,
+  fans: [{ rpm: 1590, max: 5350 }, { rpm: 1700, max: 5780 }], load: 34, input: 72, adapter: 140, parts: { cpu: 18, gpu: 1.2, ram: 2.6 }, plugged: true };
+
+function made({ sensors = LAPTOP, set = {}, samples = 90, gap = null, peak = 1, pressure = 1, free = 1200 * GB, missing = [], late = 0, ...more }) {
   const s = settingsOf(JSON.stringify(set));
   let history = [];
   for (let i = 0; i < samples; i++) {
@@ -28,7 +32,7 @@ function made({ set = {}, samples = 90, gap = null, peak = 1, pressure = 1, free
     last: { at: now, reading: { load: peak > 1.2 ? 412.5 : 3.1, swap: pressure > 1 ? 11 * gi : 0 } },
     kept: { storage: null, storedAt: 0, cores: 10,
       byCpu: list(["compiler", 96, 1.6 * gi], ["A browser with a very long name that doesn't fit in one line of the card", 36, 0.4 * gi], ["editor", 17, 0.1 * gi]),
-      byMemory: list(["virtual machine", 4, 8.2 * gi], ["compiler", 96, 1.6 * gi], ["editor", 17, 0.6 * gi]), listedAt: now },
+      byMemory: list(["virtual machine", 4, 8.2 * gi], ["compiler", 96, 1.6 * gi], ["editor", 17, 0.6 * gi]), listedAt: now, sensors, sensedAt: now },
     ...more,
   };
 }
@@ -53,6 +57,9 @@ export const states = {
   card: made({ open: true, shown: true }),
   cardWorst: made({ open: true, shown: true, peak: 160, pressure: 4, free: 5 * GB, gap: [30, 50], set: { unit: "ops", storage: "used" } }),
   cardStart: made({ open: true, shown: true, samples: 1, missing: ["network", "disk"] }),
+  // A desktop without macmon, and a laptop on a low battery.
+  cardDesktop: made({ open: true, shown: true, sensors: { ...LAPTOP, macmon: false, battery: null, cycles: null, health: null, cpuTemp: null, gpuTemp: null, fans: [], load: null, input: null, adapter: null, parts: null, plugged: null } }),
+  cardBattery: made({ open: true, shown: true, sensors: { ...LAPTOP, battery: { percent: 4, state: "discharging", left: "0:09" }, cpuTemp: 99, fans: [{ rpm: 5350, max: 5350 }], input: null, adapter: null, plugged: false, load: 88 } }),
   cardOff: made({ open: true, shown: true, failed: 3, late: 60000 }),
   settings: made({ open: true, shown: true, editing: true, set: { order: ["network", "disk", "cpu", "memory", "storage"], hidden: ["storage"] } }),
 };

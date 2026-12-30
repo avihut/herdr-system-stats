@@ -123,3 +123,22 @@ test("the probe reads only what it is asked for", () => {
   assert.match(script(["disk"]), /ioreg/);
   for (const part of PARTS) assert.ok(script([part]).length > 100);
 });
+
+test("power and sensors are read from the battery and from macmon", () => {
+  const r = L.parse(`os mac
+battery 82 discharging 3:12
+cycles 88
+mw_in 0
+mw_load 21000
+macmon {"sys_power":23.5,"dc_in_power":0,"temp":{"cpu_temp_avg":61.2,"gpu_temp_avg":0},"fans":[{"rpm":0,"max_rpm":5300}],"battery_capacity_mah":7829,"battery_design_capacity_mah":8694,"battery_plugged":false,"cpu_power":9}`);
+  assert.deepEqual(r.sensors.battery, { percent: 82, state: "discharging", left: "3:12" });
+  assert.equal(r.sensors.load, 23.5);
+  assert.equal(r.sensors.input, null);
+  assert.equal(r.sensors.gpuTemp, null);
+  assert.deepEqual(r.sensors.fans, [{ rpm: 0, max: 5300 }]);
+  assert.equal(Math.round(r.sensors.health), 90);
+  assert.equal(L.parse("os mac\ncpu 1 2 3").sensors, null);
+  assert.equal(L.parse("os mac\nnomacmon").sensors.macmon, false);
+  assert.equal(L.parse("os mac\nmacmon {broken").sensors.load, null);
+  assert.equal(L.watts(null), "–");
+});

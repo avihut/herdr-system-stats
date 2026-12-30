@@ -59,6 +59,13 @@ test("what can't be told is a dash, never zero", () => {
   }
 });
 
+test("power and sensors show what the computer has", () => {
+  assert.match(drawn("card").card, /Power and sensors.*1590 · 1700 rpm.*140 W adapter/);
+  assert.doesNotMatch(drawn("cardDesktop").card, /Battery|Fan/);
+  assert.match(drawn("cardDesktop").card, /need macmon/);
+  assert.match(drawn("cardBattery").card, /On battery/);
+});
+
 test("trouble is said, and a narrow bar leaves readings out", () => {
   assert.match(drawn("failing").bar, /!/);
   assert.match(drawn("cardOff").card, /isn't answering/);

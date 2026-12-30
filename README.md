@@ -5,19 +5,20 @@
 This computer's CPU, memory, storage, network speed and disk activity in [Herdr](https://herdr.dev)'s bottom bar, updated every couple of seconds.
 
 - **Point at it** for a card: a graph of each reading over the last few minutes, the programs using the most CPU and memory, the peak network and disk speeds, and how full the disk is. A click keeps the card open, and so does **System stats** in the command palette.
+- **Power and sensors, in the card:** battery charge, health and cycles, CPU and GPU temperature, fan speeds, the watts the computer is using, and the watts coming in from its adapter. On a Mac, temperatures and fans need [macmon](https://github.com/vladkens/macmon) (`brew install macmon`). A computer without a battery or fans shows no row for them.
 - **Choose what the bar shows.** In the card, **Settings**: which readings are in the bar, in which order, and how each is drawn. CPU and memory can be a number, a bar or a graph; storage a number or a bar; network and disk activity two stacked lines, side by side, or a graph. Right-click a reading in the bar to step through its looks.
 - **Disk activity** as throughput or as operations a second, and **storage** as free or used.
 - **How often it reads:** every 1, 2, 5 or 10 seconds. It reads nothing while the window is hidden, and it reads the disk counters only when disk activity is on screen.
 - **Honest about gaps.** A reading that can't be had is a dash, and a stretch with no reading is a break in the graph, never a zero.
 - **In a narrow window** the last readings leave the bar first.
 
-macOS and Linux. It asks for no permissions and needs no `sudo`, and nothing leaves the computer.
+macOS and Linux (the Linux side is untested on real hardware). It asks for no permissions and needs no `sudo`, and nothing leaves the computer.
 
 ## What it costs
 
-It runs one short shell script per reading (`iostat`, `sysctl`, `vm_stat`, `netstat` and `df` on macOS, `/proc` on Linux). On macOS, disk activity needs `ioreg`, which is the most expensive part. Listing programs happens only while the card is open.
+It runs one short shell script per reading (`iostat`, `sysctl`, `vm_stat`, `netstat` and `df` on macOS, `/proc` on Linux; `pmset`, `ioreg` and `macmon` for power and sensors). On macOS, disk activity needs `ioreg`, which is the most expensive part. Listing programs happens only while the card is open.
 
-COST_LINE
+On a busy 10-core MacBook Pro (M1 Max) a reading for the bar took about 80 ms of CPU, 50 of them for disk activity, which at every 2 seconds is about 4% of one core. While the card is open, listing programs (about 140 ms) and the power and sensors (about 190 ms) are added every 5 seconds. A longer interval, or leaving disk activity out of the bar, brings it down.
 
 ## Install
 
