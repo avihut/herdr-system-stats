@@ -30,6 +30,6 @@ run = '''
 mod="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/${usage_mod?}"
 [ -f "$mod/main.js" ] || { echo "There is no mod at $mod" >&2; exit 1; }
 mkdir -p "$mod/system-stats"
-for f in item lib draw pointer probe; do cp "mods/system-stats/$f.js" "$mod/system-stats/"; done
+for f in item lib draw glass pointer probe; do cp "mods/system-stats/$f.js" "$mod/system-stats/"; done
 cp mods/system-stats/*.svg "$mod/system-stats/"
 '''

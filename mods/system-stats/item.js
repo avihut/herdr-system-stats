@@ -8,6 +8,7 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Popup } from "gpui-base";
 import { checking, exec, settings, theme, window } from "herdr";
 import { Graph, Meter, shapesOf } from "./draw.js";
+import { glassOf, paneOf } from "./glass.js";
 import * as L from "./lib.js";
 import { pointerGone, pointerMoved, within } from "./pointer.js";
 import { script } from "./probe.js";
@@ -147,16 +148,16 @@ export class SystemStats {
     this.boxes[part] = e.bounds;
     if (this.watch) return;
     let on = 0, away = 0, rest = 0, aim = null;
-    this.watch = cx.timer.every(100, (cx) => {
+    this.watch = cx.timer.every(40, (cx) => {
       const { item, card, history } = this.boxes;
       if (!pointerGone([item, this.open && card, this.graphOf && history])) {
         away = 0;
-        if (++on >= 2 && !this.open) { this.open = true; this.kept.listedAt = 0; this.refresh(cx); }
+        if (++on >= 3 && !this.open) { this.open = true; this.kept.listedAt = 0; this.refresh(cx); }
         const id = this.open && !this.editing && this.row && !pointerGone([this.row.box]) ? this.row.id : null;
         rest = id !== null && id === aim ? rest + 1 : 0;
         aim = id;
-        if (rest >= 1 && id !== this.graphOf) this.show(id, cx);
-      } else if (++away >= (this.open ? 3 : 1)) {
+        if (rest >= (this.graphOf ? 2 : 1) && id !== this.graphOf) this.show(id, cx);
+      } else if (++away >= (this.open ? 7 : 2)) {
         if (!this.pinned) return this.pin(false, cx);
         this.watch.cancel();
         this.watch = null;
@@ -307,12 +308,16 @@ export class SystemStats {
     return h_flex().items_end().child(this.past(t).mr(6).mb(7 + lift)).child(this.card(t));
   }
 
-  card(t, taken = 0) {
-    const height = globalThis.window.viewport_size?.().height, max = height ? height / this.zoom() - 50 - taken : 900;
-    const card = v_flex().id("system-stats-card").w(WIDTH).max_h(max).overflow_y_scroll().flex_none().mb(7).px(14).py(12).gap(12).rounded(8).border(1)
-      .border_color(t.border).bg(t.popover).shadow_lg().text_size(12).text_color(t.foreground)
+  // What scrolls lies in the pane, so that the light on the pane stays where it is.
+  card(theme, taken = 0) {
+    const t = glassOf(theme, !settings().dark), height = globalThis.window.viewport_size?.().height, max = height ? height / this.zoom() - 50 - taken : 900;
+    return paneOf(v_flex(), div, t).id("system-stats-pane").w(WIDTH).max_h(max).flex_none().mb(7).text_size(12)
       .on_mouse_move((e, cx) => this.over("card", e, cx))
-      .on_mouse_down_out((e, cx) => { if (![this.boxes.item, this.graphOf && this.boxes.history].some((b) => within(b, e.position))) this.pin(false, cx); });
+      .on_mouse_down_out((e, cx) => { if (![this.boxes.item, this.graphOf && this.boxes.history].some((b) => within(b, e.position))) this.pin(false, cx); })
+      .child(this.inside(t, v_flex().id("system-stats-card").min_h(0).overflow_y_scroll().px(14).py(13).gap(12)));
+  }
+
+  inside(t, card) {
     if (this.editing) return card.children(this.form(t));
     if (this.other) return card.child(div().text_color(t.muted).child("Reads macOS and Linux only."));
     if (!this.history.length) return card.child(div().text_color(t.muted).child(this.failed ? "This computer isn't answering." : "Reading…")).child(this.footer(t));
@@ -363,8 +368,8 @@ export class SystemStats {
 
   // A graph's longer history: its average, with the peaks shaded behind, over the last minutes, hour or day. Pointing at it
   // tells what was read then.
-  past(t) {
-    const id = this.graphOf, { range, lines: read, max } = this.series(id), now = Date.now(), span = range.count * range.bucket;
+  past(theme) {
+    const t = glassOf(theme, !settings().dark), id = this.graphOf, { range, lines: read, max } = this.series(id), now = Date.now(), span = range.count * range.bucket;
     const percent = id === "cpu" || id === "memory", inner = HISTORY_WIDTH - 30;
     const names = percent ? [{ name: id === "cpu" ? "Busy" : "Used", ink: this.ink(t, id, this.current()) }] : this.pair(t, id);
     const lines = read.map((l, i) => ({ ...l, name: names[i].name, ink: names[i].ink }));
@@ -376,8 +381,8 @@ export class SystemStats {
     const graph = Graph(this.drawn.get("past"), lines.map((l) => l.ink), { width: inner, height: 96, ground: t.hover, rule: t.border });
     if (at) graph.child(div().absolute().top(0).bottom(0).left(`${100 * this.at}%`).w(1).bg(t.foreground));
     const point = (x, cx) => { if (x !== this.at) { this.at = x; cx.notify(); } };
-    return v_flex().id("system-stats-history").w(HISTORY_WIDTH).flex_none().px(14).py(12).gap(8).rounded(8).border(1).border_color(t.border).bg(t.popover).shadow_lg()
-      .text_size(12).text_color(t.foreground).on_mouse_move((e, cx) => this.over("history", e, cx))
+    return paneOf(v_flex(), div, t).id("system-stats-history").w(HISTORY_WIDTH).flex_none().px(14).py(13).gap(8).text_size(12)
+      .on_mouse_move((e, cx) => this.over("history", e, cx))
       .child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).font_semibold().child(L.NAMES[id])).child(small().text_color(at ? t.foreground : t.muted).child(when)))
       .child(h_flex().child(this.choice(t, "range", L.RANGES.map((r) => [r.id, r.name]), range.id, (v, cx) => this.change({ ...this.set, range: v }, cx))))
       .child(v_flex().gap(2)
@@ -427,15 +432,15 @@ export class SystemStats {
     const span = CARD_POINTS * this.set.every;
     return h_flex().flex_none().items_center().text_size(10.5).text_color(t.muted)
       .child(div().flex_1().child(`Last ${span < 120 ? `${span} s` : `${Math.round(span / 60)} min`}. Point at a graph for more.`))
-      .child(h_flex().id("system-stats-edit").gap(5).px(7).py(2).rounded(4).items_center().cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .child(h_flex().id("system-stats-edit").gap(5).px(8).py(2).rounded(10).items_center().cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
         .on_click((_e, cx) => this.edit(cx)).child(this.icon("settings", 12, t.muted)).child("Settings"));
   }
 
   // A row of choices, one of them on.
   choice(t, key, options, value, pick) {
-    return h_flex().flex_none().p(2).gap(2).rounded(6).bg(t.hover).text_size(10.5).children(options.map(([v, words]) => {
+    return h_flex().flex_none().p(2).gap(2).rounded(12).bg(t.hover).text_size(10.5).children(options.map(([v, words]) => {
       const on = v === value;
-      return div().id(`system-stats-${key}-${v}`).px(7).py(1).rounded(4).cursor_pointer().text_color(on ? t.foreground : t.muted)
+      return div().id(`system-stats-${key}-${v}`).px(8).py(1).rounded(10).cursor_pointer().text_color(on ? t.foreground : t.muted)
         .when(on, (el) => el.bg(t.input)).when(!on, (el) => el.hover((s) => s.text_color(t.foreground)))
         .on_click((_e, cx) => pick(v, cx)).child(words);
     }));
@@ -469,7 +474,7 @@ export class SystemStats {
         .child(option("Power and sensors", "sensors", [[true, "In the card"], [false, "Off"]])),
       h_flex().flex_none().items_center().text_size(10.5).text_color(t.muted)
         .child(div().flex_1().child("A narrow window leaves out the last ones."))
-        .child(div().id("system-stats-done").px(9).py(2).rounded(4).cursor_pointer().bg(t.hover).text_color(t.foreground).hover((s) => s.bg(t.input))
+        .child(div().id("system-stats-done").px(10).py(2).rounded(10).cursor_pointer().bg(t.hover).text_color(t.foreground).hover((s) => s.bg(t.input))
           .on_click((_e, cx) => { this.editing = false; this.kept.listedAt = 0; this.refresh(cx); }).child("Done")),
     ];
   }

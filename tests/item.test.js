@@ -37,7 +37,7 @@ const temp = mkdtempSync(join(tmpdir(), "herdr-system-stats-test-"));
 after(() => rmSync(temp, { recursive: true, force: true }));
 writeFileSync(join(temp, "package.json"), '{ "type": "module" }');
 for (const f of ["states.js", "now.js"]) cpSync(join(import.meta.dirname, "../scripts", f), join(temp, f));
-for (const f of ["lib.js", "draw.js", "pointer.js", "probe.js"]) cpSync(join(import.meta.dirname, "../mods/system-stats", f), join(temp, f));
+for (const f of ["lib.js", "draw.js", "glass.js", "pointer.js", "probe.js"]) cpSync(join(import.meta.dirname, "../mods/system-stats", f), join(temp, f));
 const { now } = await import(pathToFileURL(join(temp, "now.js")));
 writeFileSync(join(temp, "item.js"), readFileSync(join(import.meta.dirname, "../mods/system-stats/item.js"), "utf8").replaceAll("Date.now()", `${now}`));
 const { SystemStats } = await import(pathToFileURL(join(temp, "item.js")));
@@ -98,23 +98,23 @@ test("resting on a graph opens its popover, and leaving closes it but not a pinn
   const box = { x: 0, y: 0, width: 20, height: 20 }, away = { x: 500, y: 500, width: 20, height: 20 };
   u.over("item", { position: { x: 0, y: 0 }, bounds: box }, live);
   u.row = { id: "cpu", box };
-  tick(3);
+  tick(4);
   assert.equal(u.open, true);
   assert.equal(u.graphOf, "cpu");
   // Crossing elsewhere on the way keeps what is shown.
   u.row = { id: "memory", box: away };
-  tick(3);
+  tick(4);
   assert.equal(u.graphOf, "cpu");
   u.boxes = { item: away };
-  tick(4);
+  tick(8);
   assert.deepEqual([u.open, u.graphOf], [false, null]);
   u.pin(true, live);
   u.over("item", { position: { x: 0, y: 0 }, bounds: box }, live);
   u.row = { id: "disk", box };
-  tick(3);
+  tick(4);
   assert.equal(u.graphOf, "disk");
   u.boxes = { item: away };
-  tick(4);
+  tick(8);
   assert.deepEqual([u.open, u.graphOf], [true, null]);
 });
 
