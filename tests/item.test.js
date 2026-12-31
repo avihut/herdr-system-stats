@@ -140,3 +140,14 @@ test("a graph in the bar opens no history of its own, one in the card does", () 
   assert.equal(rest(() => u.item()), null);
   assert.equal(rest(() => u.section(t, "cpu")), "cpu");
 });
+
+test("the card draws without the power and sensors section, with the battery in the bar or not", () => {
+  for (const hidden of [[], ["battery"]]) {
+    const u = Object.assign(new SystemStats(cx), states.card()), t = new Proxy({}, { get: (o, k) => String(k) });
+    u.set = { ...u.set, sensors: false, hidden };
+    u.prepare();
+    const words = u.card(t).words.join("|");
+    assert.doesNotMatch(words, /Power and sensors/);
+    assert.equal(/Battery/.test(words), !hidden.length);
+  }
+});

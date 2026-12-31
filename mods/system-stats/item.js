@@ -319,7 +319,7 @@ export class SystemStats {
     return card.when(this.failed >= 3, (el) => el.child(div().text_size(11).text_color(t.blocked).child("This computer isn't answering. The graphs stop where it did.")))
       .children(this.set.order.filter((id) => id !== "battery").map((id) => this.section(t, id)))
       .when(this.set.sensors, (el) => el.child(this.sensors(t)))
-      .when(!this.set.sensors && shown.includes("battery"), (el) => el.child(this.batteryRow(t, { battery: this.current()?.battery ?? null }, L.powerWords(this.current()?.battery ?? null).join(" · "))))
+      .when(!this.set.sensors && L.shownOf(this.set).includes("battery"), (el) => el.child(this.batteryRow(t, { battery: this.current()?.battery ?? null }, L.powerWords(this.current()?.battery ?? null).join(" · "))))
       .child(this.footer(t));
   }
 

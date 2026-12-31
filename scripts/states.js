@@ -86,6 +86,8 @@ export const states = {
   // A desktop without macmon, and a laptop on a low battery.
   cardDesktop: made({ open: true, shown: true, sensors: { ...LAPTOP, macmon: false, battery: null, cycles: null, health: null, cpuTemp: null, gpuTemp: null, fans: [], load: null, input: null, adapter: null, parts: null, plugged: null } }),
   cardBattery: made({ open: true, shown: true, sensors: { ...LAPTOP, battery: { percent: 4, state: "discharging", left: "0:09" }, cpuTemp: 99, fans: [{ rpm: 5350, max: 5350 }], input: null, adapter: null, plugged: false, load: 88 } }),
+  // With "Power and sensors" off and the battery in the bar, which then has its row in the card.
+  cardNoSensors: made({ open: true, shown: true, set: { sensors: false, hidden: [] } }),
   cardOff: made({ open: true, shown: true, failed: 3, late: 60000 }),
   // The popover off a graph: an hour, ten minutes with a gap, a day that is partly read, and a reading with nothing kept yet.
   historyCpu: made({ open: true, shown: true, samples: 1, graphOf: "cpu", past: {} }),
